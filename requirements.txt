@@ -1,0 +1,6 @@
+tardis-dev
+pandas
+numpy
+python-dateutil
+matplotlib
+scipy

@@ -1,0 +1,262 @@
+// ═══════════════════════════════════════════════════════════════════════
+// 4H DI Confluence Strategy
+// Derived from 5.3 years BTCUSDT 1-min data — decision tree + interaction analysis
+//
+// Run on a 15m chart. All higher-TF values pulled via request.security().
+// The fast oscillator proxy uses Stochastic(14) in place of Jewel Clone V3 fast —
+// replace stochOs() with actual fast values for improved accuracy on Setup 5.
+//
+// Setups:
+//   S1 — Moderate Bull Continuation  (+39.6 bps avg, 34/yr)
+//   S2 — Strong Bull Continuation    (+21.3 bps avg, 24/yr)
+//   S3 — Counter-Trend Bounce        (+27.5 bps avg, 43/yr)
+//   S4 — Bear Band Mean Reversion    (+27.4 bps avg, 16/yr)
+//   S5 — Oversold Trap SHORT         (+31.3 bps avg, 135/yr)
+// ═══════════════════════════════════════════════════════════════════════
+
+//@version=5
+strategy("4H DI Confluence Strategy [BTCUSDT]",
+     overlay          = true,
+     default_qty_type = strategy.percent_of_equity,
+     default_qty_value= 10,
+     initial_capital  = 10000,
+     commission_type  = strategy.commission.percent,
+     commission_value = 0.05,
+     slippage         = 1,
+     max_bars_back    = 500)
+
+
+// ───────────────────────────────────────────────────────────────────────
+// INPUTS
+// ───────────────────────────────────────────────────────────────────────
+
+var g_di  = "DI / ADX Settings"
+diLen     = input.int(14, "DI Length",     group=g_di)
+adxSmooth = input.int(14, "ADX Smoothing", group=g_di)
+fibLen    = input.int(55, "Fib Stoch Length (45m)", group=g_di)
+
+var g_thresh = "Thresholds (derived from backtest — adjust with caution)"
+t_bull_strong    = input.float( 33.1,  "4H DI: Strong Bull  (>)",   group=g_thresh, step=0.1)
+t_bull_mod_lo    = input.float( 27.9,  "4H DI: Mod Bull lower (>)", group=g_thresh, step=0.1)
+t_bear_band_lo   = input.float(-31.6,  "4H DI: Bear Band lower (>)",group=g_thresh, step=0.1)
+t_bear_band_hi   = input.float(-29.2,  "4H DI: Bear Band upper (<)",group=g_thresh, step=0.1)
+t_bear_strong    = input.float(-31.6,  "4H DI: Strong Bear  (<)",   group=g_thresh, step=0.1)
+t_adxdi15        = input.float(-20.484,"15m ADX×DI threshold",      group=g_thresh, step=0.1)
+t_fib45          = input.float( 83.994,"45m Fib upper (<)",          group=g_thresh, step=0.1)
+t_diplus15       = input.float( 24.015,"15m DI+ lower (>)",          group=g_thresh, step=0.1)
+t_diratio15      = input.float(  0.712,"15m DI ratio lower (>)",     group=g_thresh, step=0.001)
+t_os_count       = input.int(        6,"S5 short: min TF OS count",  group=g_thresh)
+
+var g_vis = "Visuals"
+showRegime = input.bool(true,  "Colour background by regime", group=g_vis)
+showLabels = input.bool(true,  "Show setup labels on chart",  group=g_vis)
+showDiLine = input.bool(true,  "Plot 4H DI spread in pane",   group=g_vis)
+
+
+// ───────────────────────────────────────────────────────────────────────
+// 4H INDICATORS  (primary regime)
+// ───────────────────────────────────────────────────────────────────────
+
+[di4h_plus, di4h_minus, adx4h] = request.security(
+     syminfo.tickerid, "240", ta.dmi(diLen, adxSmooth),
+     lookahead=barmerge.lookahead_off)
+
+diSpread4h = di4h_plus - di4h_minus
+
+
+// ───────────────────────────────────────────────────────────────────────
+// 15m INDICATORS
+// ───────────────────────────────────────────────────────────────────────
+
+[di15_plus, di15_minus, adx15] = request.security(
+     syminfo.tickerid, "15", ta.dmi(diLen, adxSmooth),
+     lookahead=barmerge.lookahead_off)
+
+diSpread15    = di15_plus - di15_minus
+diRatio15     = di15_plus / math.max(di15_plus + di15_minus, 1e-9)
+adxDiSpread15 = adx15 * diSpread15       // negative = bearish trend with strength
+
+
+// ───────────────────────────────────────────────────────────────────────
+// 45m FIB PROXY  (SMA of Stoch(55))
+// ───────────────────────────────────────────────────────────────────────
+
+fib45 = request.security(
+     syminfo.tickerid, "45",
+     ta.sma(ta.stoch(close, high, low, fibLen), 2),
+     lookahead=barmerge.lookahead_off)
+
+
+// ───────────────────────────────────────────────────────────────────────
+// MULTI-TF OVERSOLD COUNT  (Setup 5 only)
+// Stoch(14) < 35 as proxy for Jewel Clone V3 fast < 35
+// Swap request.security lines with actual fast values if available
+// ───────────────────────────────────────────────────────────────────────
+
+stoch_1m   = request.security(syminfo.tickerid, "1",   ta.stoch(close,high,low,14), lookahead=barmerge.lookahead_off)
+stoch_15m  = request.security(syminfo.tickerid, "15",  ta.stoch(close,high,low,14), lookahead=barmerge.lookahead_off)
+stoch_45m  = request.security(syminfo.tickerid, "45",  ta.stoch(close,high,low,14), lookahead=barmerge.lookahead_off)
+stoch_60m  = request.security(syminfo.tickerid, "60",  ta.stoch(close,high,low,14), lookahead=barmerge.lookahead_off)
+stoch_120m = request.security(syminfo.tickerid, "120", ta.stoch(close,high,low,14), lookahead=barmerge.lookahead_off)
+stoch_180m = request.security(syminfo.tickerid, "180", ta.stoch(close,high,low,14), lookahead=barmerge.lookahead_off)
+stoch_240m = request.security(syminfo.tickerid, "240", ta.stoch(close,high,low,14), lookahead=barmerge.lookahead_off)
+
+osCount = (stoch_1m   < 35 ? 1 : 0) +
+          (stoch_15m  < 35 ? 1 : 0) +
+          (stoch_45m  < 35 ? 1 : 0) +
+          (stoch_60m  < 35 ? 1 : 0) +
+          (stoch_120m < 35 ? 1 : 0) +
+          (stoch_180m < 35 ? 1 : 0) +
+          (stoch_240m < 35 ? 1 : 0)
+
+
+// ───────────────────────────────────────────────────────────────────────
+// REGIME CLASSIFICATION
+// ───────────────────────────────────────────────────────────────────────
+
+isStrongBull = diSpread4h > t_bull_strong
+isModBull    = diSpread4h > t_bull_mod_lo  and diSpread4h <= t_bull_strong
+isRanging    = diSpread4h > t_bear_band_hi and diSpread4h <= t_bull_mod_lo
+isBearBand   = diSpread4h >= t_bear_band_lo and diSpread4h < t_bear_band_hi
+isStrongBear = diSpread4h < t_bear_strong
+
+
+// ───────────────────────────────────────────────────────────────────────
+// SETUP CONDITIONS
+// ───────────────────────────────────────────────────────────────────────
+
+// S1: Moderate Bull Continuation
+// 4H in moderate bull band + 45m Fib not blown + 15m buyers still active
+s1_long = isModBull
+       and fib45         <= t_fib45
+       and di15_plus     >  t_diplus15
+
+// S2: Strong Bull Continuation
+// 4H strongly bullish + 15m directional flow clearly buyers
+s2_long = isStrongBull
+       and diRatio15 > t_diratio15
+
+// S3: Counter-Trend Bounce
+// 4H neutral/ranging + 15m has a strong bearish move exhausting
+s3_long = (isRanging or isBearBand)
+       and adxDiSpread15 <= t_adxdi15
+
+// S4: Bear Band Mean Reversion
+// 4H in the specific slight-bear band + no strong 15m downtrend
+s4_long = isBearBand
+       and adxDiSpread15 > t_adxdi15
+
+// S5: Oversold Trap — SHORT
+// 4H strongly bearish + oversold readings on most TFs = NOT a bounce, it's a trap
+// Most important rule: do not buy oversold when the 4H is in a strong downtrend
+s5_short = isStrongBear
+        and adxDiSpread15 > t_adxdi15
+        and osCount >= t_os_count
+
+anyLong = s1_long or s2_long or s3_long or s4_long
+
+
+// ───────────────────────────────────────────────────────────────────────
+// EXITS
+// ───────────────────────────────────────────────────────────────────────
+
+// Long exit: 4H regime flips to strong bear, or Setup 5 triggers
+exitLong  = isStrongBear or s5_short
+
+// Short exit: 4H exits strong bear regime
+exitShort = not isStrongBear
+
+
+// ───────────────────────────────────────────────────────────────────────
+// ORDERS
+// ───────────────────────────────────────────────────────────────────────
+
+// Determine which setup label to attach
+setupTag = s1_long ? "S1" : s2_long ? "S2" : s3_long ? "S3" : "S4"
+
+if anyLong and strategy.position_size <= 0
+    strategy.entry("Long", strategy.long, comment=setupTag)
+
+if s5_short and strategy.position_size >= 0
+    strategy.entry("Short", strategy.short, comment="S5")
+
+if exitLong and strategy.position_size > 0
+    strategy.close("Long", comment="Exit: regime flip")
+
+if exitShort and strategy.position_size < 0
+    strategy.close("Short", comment="Exit: bear regime ended")
+
+
+// ───────────────────────────────────────────────────────────────────────
+// VISUALS
+// ───────────────────────────────────────────────────────────────────────
+
+// Background regime colouring
+if showRegime
+    bgcolor(isStrongBull ? color.new(color.green, 90) : na, title="Strong Bull bg")
+    bgcolor(isModBull    ? color.new(color.green, 95) : na, title="Mod Bull bg")
+    bgcolor(isBearBand   ? color.new(color.red,   95) : na, title="Bear Band bg")
+    bgcolor(isStrongBear ? color.new(color.red,   88) : na, title="Strong Bear bg")
+
+// Entry labels
+if showLabels
+    plotshape(s1_long  and strategy.position_size[1] <= 0, title="S1",
+         location=location.belowbar, style=shape.triangleup,
+         color=color.new(color.green, 0),  size=size.small,  text="S1 Long")
+    plotshape(s2_long  and strategy.position_size[1] <= 0, title="S2",
+         location=location.belowbar, style=shape.triangleup,
+         color=color.new(color.teal,  0),  size=size.small,  text="S2 Long")
+    plotshape(s3_long  and strategy.position_size[1] <= 0, title="S3",
+         location=location.belowbar, style=shape.triangleup,
+         color=color.new(color.blue,  0),  size=size.small,  text="S3 Long")
+    plotshape(s4_long  and strategy.position_size[1] <= 0, title="S4",
+         location=location.belowbar, style=shape.triangleup,
+         color=color.new(color.purple,0),  size=size.small,  text="S4 Long")
+    plotshape(s5_short and strategy.position_size[1] >= 0, title="S5",
+         location=location.abovebar, style=shape.triangledown,
+         color=color.new(color.red,   0),  size=size.normal, text="S5 SHORT ⚠")
+
+// 4H DI spread plot (separate pane)
+diSpreadPlot = plot(showDiLine ? diSpread4h : na,
+     title="4H DI Spread", color=color.orange, linewidth=2, display=display.pane)
+plot(showDiLine ? 0 : na,
+     title="Zero", color=color.gray, linewidth=1, display=display.pane)
+
+hline(t_bull_strong,  "Strong Bull",  color=color.new(color.green, 30), linestyle=hline.style_dashed,  linewidth=1)
+hline(t_bull_mod_lo,  "Mod Bull Lo",  color=color.new(color.green, 60), linestyle=hline.style_dotted,  linewidth=1)
+hline(t_bear_band_hi, "Bear Band Hi", color=color.new(color.red,   60), linestyle=hline.style_dotted,  linewidth=1)
+hline(t_bear_strong,  "Strong Bear",  color=color.new(color.red,   30), linestyle=hline.style_dashed,  linewidth=1)
+hline(0, "Zero Line", color=color.gray, linestyle=hline.style_solid, linewidth=1)
+
+
+// ───────────────────────────────────────────────────────────────────────
+// ALERTS
+// ───────────────────────────────────────────────────────────────────────
+
+alertcondition(s1_long  and strategy.position_size[1] <= 0,
+     title   = "S1 — Moderate Bull Continuation",
+     message = "S1 LONG | 4H DI spread in bull band ({{plot_0}}) | 45m Fib not blown | 15m buyers active")
+
+alertcondition(s2_long  and strategy.position_size[1] <= 0,
+     title   = "S2 — Strong Bull Continuation",
+     message = "S2 LONG | 4H strongly bullish ({{plot_0}}) | 15m DI ratio > 0.71")
+
+alertcondition(s3_long  and strategy.position_size[1] <= 0,
+     title   = "S3 — Counter-Trend Bounce",
+     message = "S3 LONG | 4H neutral ({{plot_0}}) | 15m bearish move exhausting")
+
+alertcondition(s4_long  and strategy.position_size[1] <= 0,
+     title   = "S4 — Bear Band Mean Reversion",
+     message = "S4 LONG | 4H in bear band ({{plot_0}}) | no strong 15m trend")
+
+alertcondition(s5_short and strategy.position_size[1] >= 0,
+     title   = "S5 ⚠ — OVERSOLD TRAP — DO NOT BUY",
+     message = "S5 SHORT | 4H strongly bearish ({{plot_0}}) | " + str.tostring(osCount) + "/7 TFs oversold = TRAP not bounce")
+
+alertcondition(exitLong  and strategy.position_size[1] > 0,
+     title   = "Exit Long — Regime Flip",
+     message = "EXIT LONG | 4H regime flipped bearish ({{plot_0}})")
+
+alertcondition(exitShort and strategy.position_size[1] < 0,
+     title   = "Exit Short — Bear Regime Ended",
+     message = "EXIT SHORT | 4H bear regime ended ({{plot_0}})")

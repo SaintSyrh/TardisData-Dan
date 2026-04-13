@@ -1,0 +1,6 @@
+.env
+venv/
+tardis_data/
+output/
+__pycache__/
+*.pyc
