@@ -15,6 +15,8 @@ Output columns per timeframe (e.g. for 15m):
     di_minus_15m        : DI- (0-100)
     dir_fast_15m        : Direction of fast value (+1 rising, -1 falling, 0 flat)
     turn_fast_15m       : Turning points (+1 = bottom turn, -1 = top turn, 0 = none)
+    bull_div_15m        : Bullish divergence flag (+1 = detected at this bar, 0 = none)
+    bear_div_15m        : Bearish divergence flag (-1 = detected at this bar, 0 = none)
 
 Composite scores (across all timeframes):
     osCount             : Count of timeframes with fast < 35 (oversold)
@@ -25,6 +27,10 @@ Composite scores (across all timeframes):
     avgSlow             : Average slow value across all timeframes
     avgHigh             : Average high value across all timeframes
     avgFib              : Average fib value across all timeframes
+
+Composite divergence scores:
+    bullDivCount        : Number of timeframes currently showing bullish divergence
+    bearDivCount        : Number of timeframes currently showing bearish divergence
 """
 
 import argparse
@@ -553,13 +559,21 @@ def resample_ohlc(df: pd.DataFrame, minutes: int) -> pd.DataFrame:
 def _compute_all_indicators_for_tf(
     h_: pd.Series, l_: pd.Series, c_: pd.Series
 ) -> dict[str, pd.Series]:
-    """Compute all 8 indicator series for a single timeframe's OHLC data."""
+    """Compute all indicator series for a single timeframe's OHLC data.
+
+    For the 1-min path (h=l=c=close) divergence uses pivot_n=20 since more bars
+    are needed for meaningful pivots on 1-min data.
+    """
     fast = calc_fast(h_, l_, c_)
     slow = calc_slow(h_, l_, c_)
     high = calc_high(h_, l_, c_)
     fib = calc_fib(h_, l_, c_)
     ema = calc_ema_cross(c_)
     adx, di_plus, di_minus = calc_adx_di(h_, l_, c_)
+
+    # Divergence on this TF's data (1-min path uses pivot_n=20)
+    bull_div, bear_div = calc_divergence(c_, fast, pivot_n=20, lookback_pivots=3)
+
     return {
         "fast": fast,
         "slow": slow,
@@ -569,6 +583,8 @@ def _compute_all_indicators_for_tf(
         "adx": adx,
         "di_plus": di_plus,
         "di_minus": di_minus,
+        "bull_div": bull_div,
+        "bear_div": bear_div,
     }
 
 
@@ -580,6 +596,14 @@ def compute_htf_indicators(df_1m: pd.DataFrame, minutes: int) -> dict[str, pd.Se
     indicators = _compute_all_indicators_for_tf(
         resampled["high"], resampled["low"], resampled["close"]
     )
+
+    # Compute divergence on TF-level data (pivot_n=5, lookback_pivots=3)
+    bull_div_tf, bear_div_tf = calc_divergence(
+        resampled["close"], indicators["fast"], pivot_n=5, lookback_pivots=3
+    )
+    indicators["bull_div"] = bull_div_tf
+    indicators["bear_div"] = bear_div_tf
+
     # Reindex to 1-minute, forward-fill (mimics PineScript lookahead_off)
     return {
         name: series.reindex(df_1m.index, method="ffill")
@@ -613,6 +637,98 @@ def turning_points(dir_series: pd.Series) -> pd.Series:
     result[(prev == -1) & (dir_series == 1)] = 1   # bottom turn
     result[(prev == 1) & (dir_series == -1)] = -1   # top turn
     return result
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Divergence Detection
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def calc_divergence(
+    close_tf: pd.Series,
+    fast_tf: pd.Series,
+    pivot_n: int = 5,
+    lookback_pivots: int = 3,
+) -> tuple[pd.Series, pd.Series]:
+    """
+    Detects regular bullish and bearish divergence between price and the fast
+    oscillator on TF-level (resampled) data. No look-ahead: pivots are
+    confirmed using only past bars and the signal fires at i+pivot_n (the
+    earliest bar at which we could have known bar i was a pivot).
+
+    Pivot low confirmed at bar i+pivot_n when:
+        fast_tf[i] is minimum of fast_tf[i-pivot_n : i+1]  (left-side only)
+        AND fast_tf[i] <= 45  (OS / mid-low zone)
+        AND all of fast_tf[i+1 : i+pivot_n] > fast_tf[i]  (right side rising)
+
+    Bullish divergence: price lower low, oscillator higher low vs prior pivot.
+
+    Returns:
+        bull_div: pd.Series, +1 at bar i+pivot_n when bullish divergence
+                  confirmed, 0 elsewhere
+        bear_div: pd.Series, -1 at bar i+pivot_n when bearish divergence
+                  confirmed, 0 elsewhere
+    """
+    idx = close_tf.index
+    bull_div = pd.Series(0, index=idx, dtype=int)
+    bear_div = pd.Series(0, index=idx, dtype=int)
+
+    n = len(close_tf)
+    if n < 2 * pivot_n + 1:
+        return bull_div, bear_div
+
+    close_arr = close_tf.values.astype(float)
+    fast_arr = fast_tf.values.astype(float)
+
+    # Find pivot lows: confirmed at bar signal_bar = i + pivot_n
+    # Condition: fast[i] is min of fast[i-pivot_n:i+1] AND fast[i+1:i+pivot_n+1] all > fast[i]
+    pivot_lows = []   # list of (pivot_bar, signal_bar)
+    for i in range(pivot_n, n - pivot_n):
+        if np.isnan(fast_arr[i]) or np.isnan(close_arr[i]):
+            continue
+        left = fast_arr[i - pivot_n: i + 1]
+        right = fast_arr[i + 1: i + pivot_n + 1]
+        if np.any(np.isnan(left)) or np.any(np.isnan(right)):
+            continue
+        if fast_arr[i] <= 45 and fast_arr[i] == left.min() and np.all(right > fast_arr[i]):
+            signal_bar = i + pivot_n
+            pivot_lows.append((i, signal_bar))
+
+    # Find pivot highs: confirmed at bar signal_bar = i + pivot_n
+    pivot_highs = []  # list of (pivot_bar, signal_bar)
+    for i in range(pivot_n, n - pivot_n):
+        if np.isnan(fast_arr[i]) or np.isnan(close_arr[i]):
+            continue
+        left = fast_arr[i - pivot_n: i + 1]
+        right = fast_arr[i + 1: i + pivot_n + 1]
+        if np.any(np.isnan(left)) or np.any(np.isnan(right)):
+            continue
+        if fast_arr[i] >= 55 and fast_arr[i] == left.max() and np.all(right < fast_arr[i]):
+            signal_bar = i + pivot_n
+            pivot_highs.append((i, signal_bar))
+
+    # Check bullish divergence: at each confirmed pivot low, compare to prior pivots
+    for k, (i, sig) in enumerate(pivot_lows):
+        if k == 0:
+            continue
+        prior = pivot_lows[max(0, k - lookback_pivots): k]
+        for j, _ in prior:
+            if close_arr[i] < close_arr[j] and fast_arr[i] > fast_arr[j]:
+                if sig < n:
+                    bull_div.iloc[sig] = 1
+                break
+
+    # Check bearish divergence: at each confirmed pivot high, compare to prior pivots
+    for k, (i, sig) in enumerate(pivot_highs):
+        if k == 0:
+            continue
+        prior = pivot_highs[max(0, k - lookback_pivots): k]
+        for j, _ in prior:
+            if close_arr[i] > close_arr[j] and fast_arr[i] < fast_arr[j]:
+                if sig < n:
+                    bear_div.iloc[sig] = -1
+                break
+
+    return bull_div, bear_div
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -689,6 +805,9 @@ def compute_all(df_raw: pd.DataFrame, timeframes: list[int] = None) -> pd.DataFr
         result[f"dir_slow_{tf}"] = d_slow
         result[f"turn_slow_{tf}"] = turning_points(d_slow)
 
+        result[f"bull_div_{tf}"] = ind["bull_div"]  # +1 or 0
+        result[f"bear_div_{tf}"] = ind["bear_div"]  # -1 or 0
+
     # ── Composite scores — Fast
     fast_cols     = [f"fast_{tf}" for tf in all_tfs]
     slow_cols     = [f"slow_{tf}" for tf in all_tfs]
@@ -728,6 +847,12 @@ def compute_all(df_raw: pd.DataFrame, timeframes: list[int] = None) -> pd.DataFr
         {tf: result[f"slow_{tf}"] > result[f"fast_{tf}"] for tf in all_tfs}
     )
     result["slowAboveFastCount"] = slow_above_fast.sum(axis=1).astype(int)
+
+    # ── Composite divergence scores
+    bull_div_cols = [f"bull_div_{tf}" for tf in all_tfs]
+    bear_div_cols = [f"bear_div_{tf}" for tf in all_tfs]
+    result["bullDivCount"] = (result[bull_div_cols] == 1).sum(axis=1).astype(int)
+    result["bearDivCount"] = (result[bear_div_cols] == -1).sum(axis=1).astype(int)
 
     return result
 

@@ -259,6 +259,8 @@ confirmed_strategies/              — production-ready strategy specs
 | 180m cross SHORT | Catastrophic on SHORT side (Sharpe -0.529) |
 | Exhaustion reversals 360m | Too rare (<5 signals/year) |
 | gap_rel threshold >0.025 | Only 8.9 TPY — too few trades for stable production |
+| gap_rel ≥ threshold on OS curl entries | Wrong signal regime — gap_rel at OS curls is INVERSE (lower = better OB outcome). Barely filters (1-2% of trades removed), no OB-class selectivity. Only effective on slow×high cross entries |
+| 120m also OS at 360m curl entry | -347bps mean — 120m still falling means 360m curl is premature. Require 120m in 35-50 range instead |
 | Timeout < 5 days | Cuts timeout-exit alpha; 7 days is optimal |
 
 ---
@@ -327,31 +329,179 @@ Once you know the top 2-3 filters, run a targeted sweep to maximize Sharpe:
 
 From all research conducted so far:
 
-1. **Trailing stop almost always helps Sharpe** — the timeout exit is alpha; trail captures it
+1. **Trailing stop helps TREND-RIDING, hurts BOUNCE setups** — Trail(300/150) adds +0.6-1.4 Sharpe on slow×high and 360m midzone (no clean exit); but HURTS OS+Cross 120m (cross exit resolves in median 2.2 days — trail cuts winners early)
 2. **Normalize quality filters** — `gap_rel` not raw gap; relative measures beat absolute ones
 3. **Apply momentum filter to both directions** — not just LONG
 4. **Oscillator state at entry matters** — level filters (h240m, h360m) add real edge
 5. **7-day timeout is typically optimal** for macro oscillator crosses — shorter cuts alpha, longer adds noise
 6. **Multi-TF confirmation usually hurts** — it reduces N more than it improves quality; use as filter not as second entry signal
-7. **SHORT is harder** — always test LONG and SHORT separately; SHORT often needs regime filtering
+7. **SHORT is harder** — always test LONG and SHORT separately; SHORT often needs regime filtering. OS-based LONG strategies have BTC drift working with them; OB-based SHORT strategies fight it.
 8. **Year-by-year is the real test** — a 5/5 consistent strategy beats a 1-year miracle
+9. **Gap size is a primary top-decile discriminator for bounce setups** — for OS+Cross 120m, top decile mean gap=3.16 vs bottom 1.66. For macro crosses, gap_rel≥0.008 defines the premium tier.
+10. **Convergent discovery validates an edge** — when two independent detection approaches find the same signal (e.g. 360m midzone via slope + via curl), the edge is real
 
 ---
 
 ## Fast MTF / Cascade Strategies — What We Know
 
-Two confirmed fast-TF strategies in `confirmed_strategies/`:
+Full research log: `RESEARCH_fast_mtf.md`. Reports: `strategy_reports/STRATEGY_REPORT_fast_mtf.md/.pdf`
 
-### MTF Cascade (`confirmed_strategies/mtf_cascade.md`)
-- Enter on Group A (3m/5m) OS curl when Groups B+C+D+Macro all OS (<35)
-- Exit target upgrades as each group curls OB: B → C → D → Macro
-- 3 units pyramided: +1 unit at each group curl
-- Timeout: 6H/24H/72H/7d scaling with target group
-- **Research frontier**: exit optimization, context threshold, ATR stop vs trailing stop
+### OS+Cross 120m — Production Configs
 
-### OS+Cross 120m (`confirmed_strategies/os_cross_120m.md`)
-- Enter: fast_120m in OS zone (<35) AND crosses above high_120m AND gap≥0.5
-- LTF filter: fast_5m < slow_5m OR fast_7m < slow_7m (bounce not yet run on LTF)
-- Exit: fast_120m crosses below slow_120m (no stop, no timeout)
-- LONG only
-- **Research frontier**: SHORT side, other timeframes (60m/180m/240m), gap_rel normalization
+| Config | Sharpe | WR% | TPY | Notes |
+|--------|--------|-----|-----|-------|
+| gap≥2.0 + LTF + mom<-3 + h360<45 | **1.700** | 87.5% | 3.0 | **RECORD** — premium quality gate |
+| gap_rel≥0.03 + LTF + mom<-3 + h360<45 | 1.686 | 86.7% | 2.6 | Volume-normalized alt |
+| gap≥2.0 + LTF + mom<-3 | 1.450 | 83.3% | 4.0 | Without h360 context |
+| gap≥0.5 + LTF(5m\|7m) | 1.262 | 66.7% | 16.8 | **BASELINE** — simple production |
+
+**Signal definition:**
+```python
+# Entry
+os_cross = (fast_120m < 35) & cross_above(fast_120m, high_120m)
+ltf_filter = (fast_5m < slow_5m) | (fast_7m < slow_7m)   # 5m|7m bearish — bounce not yet run
+gap_filter = gap_120m >= 2.0                                # quality gate (raw gap, not gap_rel)
+mom_filter = mom_7d < -3.0                                  # momentum oversold context
+h360_filter = h360 < 45                                     # 6H itself OS — multi-hour context
+long_entry = os_cross & ltf_filter & gap_filter & mom_filter & h360_filter
+
+# Exit
+long_exit = cross_below(fast_120m, slow_120m)   # NO trailing stop — cross exit is alpha
+# No timeout (timeout never fires — all trades resolve via cross in median 2.2 days)
+```
+
+**Key findings:**
+- LTF filter (5m|7m) is the most impactful single filter (+0.40 Sharpe)
+- Gap size discriminates top vs bottom decile (top: mean 3.16, bottom: 1.66)
+- Trailing stop is HARMFUL — cross exit resolves in median 2.2 days; trail cuts winners
+- Timeout has never fired in 5.3 years of data — cross always exits first
+- LONG only (SHORT has structural BTC drift against it; OB exits are not clean)
+- 2022 standout: SVB crash rally +10,848 bps in one trade
+
+### 360m Midzone Pullback — New Confirmed Setup
+
+```python
+# Entry: macro bull trend + fast_360m in mid-OS zone + turning up
+macro_bull = close_arr > sma_180   # price above 180d SMA
+mid_zone   = (fast_360m >= 35) & (fast_360m <= 50)
+turning_up = (fast_360m > np.roll(fast_360m, 3))   # rising over last 3 bars
+long_entry = macro_bull & mid_zone & turning_up
+
+# Exit: Trail(300/150) — NO clean self-resolving exit, trail is ESSENTIAL
+```
+
+| Config | Sharpe | WR% | TPY | Notes |
+|--------|--------|-----|-----|-------|
+| f360[35-50] turning_up + macro_bull + Trail | **1.681** | 90.1% | 36.2 | **PRODUCTION** |
+| f360[35-50] turning_up + macro_bull (raw) | 1.037 | ~52% | 36.2 | Baseline, no trail |
+
+- Trail transforms WR from ~52% → 90%; Sharpe 1.037 → 1.681
+- mom>0 HURTS (mean-reversion entry — positive momentum = entry already running)
+- 5/5 years consistent with trail
+- Independently validated by two different detection approaches (slope + curl)
+
+### MTF Cascade — Production Config (fully researched)
+
+Full research log: `RESEARCH_cascade.md`
+
+| Config | Sharpe | WR% | TPY | Notes |
+|--------|--------|-----|-----|-------|
+| tight + mom<-5 + f360>20 + excl-Q1 | **1.192** | 58% | 8.1 | Max Sharpe (N=43 low) |
+| tight + mom<-5 + f360>20 | **1.119** | 53% | 11.7 | **PRODUCTION TARGET** 4/5 |
+| tight + f360>20 | 0.936 | 50% | 16.2 | Higher frequency alt |
+| tight timeout only | 0.589 | 48% | 20.6 | Baseline |
+
+**Signal definition:**
+```python
+os_curl_A  = any Group A (3m/5m) curl from OS (<35, slope flips up)
+full_align = ALL of B+C+D+Macro 100% OS
+f360_gate  = fast_360m > 20      # CRITICAL: exclude extreme-deep OS
+mom_gate   = mom_7d < -5.0       # moderate selloff context (not extreme)
+long_entry = os_curl_A & full_align & f360_gate & mom_gate
+
+# Tight timeouts — cut stale trades fast
+B_exit = 4H | C_exit = 12H | D_exit = 36H | Macro_exit = 5d
+
+# NO stop loss. NO trailing stop. Curl exits ARE the alpha.
+# Trail(300/150) destroys cascade — CURL_D exits avg +6,000-10,000 bps;
+# trail fires at +300 bps and cuts them. Never use trail on cascade.
+```
+
+**Key principles:**
+- Group A entry is mandatory — B/C entries fail (69%+ stop rate)
+- Full OS alignment is mandatory — ANY relaxation destroys edge
+- f360>20 is the most powerful filter — extreme OS (f360<20) predicts cascade failure, not success
+- 2023 is a structural dead zone (low-volatility year) — no filter fixes it
+- 2022 is recoverable with tight timeout + f360>20 (becomes +129% year)
+- Cascade is a tail-event strategy — 16% of trades (CURL_D/Macro) carry all returns
+- ATR is #1 cascade success predictor — failed cascades ATR=244 vs success ATR=390 (+60%)
+- `Std Partial + f360>20 + high-ATR` achieves 5/5 years at Sharpe 1.006, 16.6 t/yr (vs 1.119 [4/5] for tight config)
+
+### Reversal Correlation Findings (standalone OS curl research)
+
+Scripts: `reversal_tf_quality.py`, `reversal_chain_study.py`, `reversal_predictor_study.py`, `reversal_filter_combo_test.py`
+
+**Standalone OS curl (curl entry → slow/fast cross exit) caps at Sharpe ~0.57.** Cascade is 2× better.
+
+#### What predicts OB (full reversal) outcome at OS curl?
+
+| Feature | 60m r | 120m r | 360m r | Direction |
+|---------|--------|--------|--------|-----------|
+| fast depth | +0.25 | +0.27 | **+0.42** | Higher fast (shallower OS) → more OB |
+| gap_rel | -0.13 | -0.23 | **-0.31** | Lower gap_rel → more OB (inverse of cross strategy) |
+| slope_4 | +0.22 | +0.23 | +0.15 | Steeper up = better |
+| ATR | +0.03 | +0.16 | -0.04 | Matters most at 120m |
+
+**CRITICAL**: gap_rel is INVERSE at OS curl entries. Lower gap_rel → better OB outcome. This is opposite to its role in the slow×high cross strategy. **Do NOT apply gap_rel ≥ threshold as an OS curl filter.** It barely reduces trade count (1-2%) and does not selectively remove failures.
+
+Reversal class distribution (consistent across all TFs):
+- FAIL (stays OS): ~5% of curls
+- MID (stalls in 35-65 zone): ~63% — dominant outcome
+- OB (full reversal to >65): ~30%
+
+#### Cross-TF alignment rules
+
+**For 60m curls — LTF (15m) is the primary gate:**
+- fast_15m OS (<35) → 58.9% WR, +58.9bps mean ✓
+- fast_15m OB (≥65) → 45.1% WR, -54bps mean ✗
+- HTF 360m state has minimal edge on 60m curls — LTF confirmation dominates
+
+**For 120m curls — HTF (360m) is the primary gate (monotonic):**
+- 360m OS (<35) → 56.8% WR, +103.6bps
+- 360m near OS (35-45) → 52.6% WR, +102bps
+- 360m mid (45-55) → 48.1% WR, **-89.8bps** ← avoid
+- 360m upper (≥55) → 45.1% WR, **-95bps** ← avoid
+- Both 15m OS AND 360m OS → 376 trades, 56.6% WR, +150bps
+
+**For 360m curls — 120m mid zone is optimal:**
+- 120m in mid zone (35-50) → **57.8% WR, +276bps** ← best
+- 120m above mid (≥50) → 53.9% WR, +126bps
+- 120m also fully OS (<35) → **-347bps mean** ← WORST (still falling, no recovery yet)
+
+#### Practical filter rules (data-supported)
+```python
+# 120m curl entry
+long_entry_120m = (curl_up_120m
+    & (fast_360m <= 45)                    # HTF not overbought
+    & ((fast_30m < 40) | (fast_15m < 40)) # LTF also pulling back
+)
+# Delivers ~183bps mean, 63%+ WR
+
+# 360m curl entry
+long_entry_360m = (curl_up_360m
+    & (fast_120m >= 35) & (fast_120m <= 50)  # 120m mid zone, not still OS
+)
+# Delivers 57.8% WR, +276bps mean
+```
+
+Best standalone reversal results (curl → slow/fast cross exit):
+```
+[360m] f360>20 + 120m≤50      : Sharpe 0.568 [4/5] 20.9 t/yr
+[120m] gr>=0.010 + HTF<=50 + mom<-5 : Sharpe 0.565 [4/5] 29.6 t/yr
+[120m] HTF 360m OS (<35)       : Sharpe 0.521 [4/5] 39.2 t/yr
+```
+
+**Why 60m reversal fails**: Structural noise — all filter combos stay below Sharpe 0.35.
+**Why cascade beats standalone**: Multi-TF OS alignment is the quality gate — not price level or gap.
+**Why 120m-fully-OS is bad for 360m entries**: Still-falling 120m at 360m curl = early — 360m not ready to recover.
+
