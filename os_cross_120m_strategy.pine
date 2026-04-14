@@ -1,0 +1,423 @@
+//@version=5
+strategy("OS Cross High 120m (No Stop)",
+     shorttitle="OSX-H120",
+     overlay=false,
+     initial_capital=10000,
+     default_qty_type=strategy.percent_of_equity,
+     default_qty_value=500,
+     commission_type=strategy.commission.percent,
+     commission_value=0.04,
+     pyramiding=0,
+     calc_on_every_tick=false,
+     max_bars_back=300)
+
+// --- INPUTS ---
+i_os_level     = input.int(35, "OS Level", minval=10, maxval=50)
+i_min_gap      = input.float(0.5,  "Min gap at cross (fast - high)", minval=0.0, maxval=5.0,  step=0.25)
+i_min_vol      = input.float(0.25, "Min ATR% at entry (ATR/close*100)", minval=0.0, maxval=2.0, step=0.05)
+i_show_osc     = input.bool(true, "Show oscillator lines")
+
+// --- HELPER FUNCTIONS ---
+MINTICK = 1e-10
+
+rsi_ema(src, length) =>
+    ch   = src - src[1]
+    up_e = ta.ema(math.max(ch, 0.0), length)
+    dn_e = ta.ema(math.max(-ch, 0.0), length)
+    dn_e == 0.0 ? 100.0 : up_e == 0.0 ? 0.0 : 100.0 - 100.0 / (1.0 + up_e / dn_e)
+
+rsv(h_, l_, c_, lb) =>
+    100.0 * (c_ - ta.lowest(l_, lb)) / math.max(ta.highest(h_, lb) - ta.lowest(l_, lb), MINTICK)
+
+ema_ch(h_, l_, c_, sp) =>
+    eh = ta.ema(h_, sp)
+    el = ta.ema(l_, sp)
+    100.0 * (c_ - el) / math.max(eh - el, MINTICK)
+
+kdj_ema(h_, l_, c_, lb, kl, dl) =>
+    r = rsv(h_, l_, c_, lb)
+    k = ta.ema(r, kl)
+    d = ta.ema(k, dl)
+    j = 3.0 * k - 2.0 * d
+    [k, d, j]
+
+kdj_rma(h_, l_, c_, lb, kl, dl) =>
+    r = rsv(h_, l_, c_, lb)
+    k = ta.rma(r, kl)
+    d = ta.rma(k, dl)
+    j = 3.0 * k - 2.0 * d
+    [k, d, j]
+
+// --- FAST OSCILLATOR ---
+calc_fast(h_, l_, c_) =>
+    [kf, d_fast, _jf] = kdj_ema(h_, l_, c_, 13, 6, 2)
+    R_fast    = ta.sma(rsi_ema(c_, 16), 2)
+    fast_core = 0.5 * d_fast + 0.5 * R_fast
+
+    [_ks, d_slow, js] = kdj_ema(h_, l_, c_, 30, 21, 10)
+    R_slow    = ta.sma(rsi_ema(c_, 29), 35)
+    slow_core = 0.5 * d_slow + 0.5 * R_slow
+    backbone  = fast_core + 0.066 * (slow_core - 50.0)
+
+    [_a, d1222, _b] = kdj_rma(h_, l_, c_, 12, 2, 2)
+    [_c, d483,  _d] = kdj_rma(h_, l_, c_,  4, 8, 3)
+    [_e, d533,  _f] = kdj_rma(h_, l_, c_,  5, 3, 3)
+    [_g, _h,  j343] = kdj_rma(h_, l_, c_,  3, 4, 3)
+    [_i, _j, j1055] = kdj_rma(h_, l_, c_, 10, 5, 5)
+    [_k, _l,  j874] = kdj_rma(h_, l_, c_,  8, 7, 4)
+    [_m, _n, j1463] = kdj_rma(h_, l_, c_, 14, 6, 3)
+    [_o, _p, j1795] = kdj_rma(h_, l_, c_, 17, 9, 5)
+    [_q, _r,  j865] = kdj_rma(h_, l_, c_,  8, 6, 5)
+
+    rma0 = ta.ema(d1222, 4)
+    rma1 = ta.ema(d483, 4)
+    rma2 = ta.ema(d533, 3)
+    rma3 = ta.sma(j343, 8)
+    rma4 = ta.sma(j1055, 5)
+    rma5 = ta.sma(j874, 6)
+    rma6 = ta.sma(j1463, 6)
+    rma7 = ta.sma(j1795, 6)
+    rma8 = ta.sma(j865, 10)
+
+    rsi0  = ta.sma(ta.rsi(c_, 7), 15)
+    rsi1  = ta.sma(rsi_ema(c_, 17), 12)
+    rsi2  = ta.sma(rsi_ema(c_, 6), 10)
+    rsi3  = ta.sma(ta.rsi(c_, 3), 5)
+    rsi4  = ta.sma(ta.rsi(c_, 6), 8)
+    rsi5  = ta.sma(rsi_ema(c_, 5), 6)
+    rsi6  = ta.rsi(c_, 3)
+    rsi7a = ta.sma(ta.rsi(c_, 9), 8)
+
+    k0  = ta.sma(ta.rma(rsv(h_, l_, c_, 10), 6), 8)
+    k1  = ta.sma(ta.rma(rsv(h_, l_, c_, 13), 2), 8)
+    k2  = ta.sma(ta.rma(rsv(h_, l_, c_, 10), 5), 6)
+    k3  = ta.sma(ta.ema(rsv(h_, l_, c_, 26), 3), 7)
+    k4  = ta.sma(ta.rma(rsv(h_, l_, c_, 5), 3), 5)
+    k5  = ta.sma(ta.ema(rsv(h_, l_, c_, 8), 14), 2)
+    k6  = ta.sma(ta.rma(rsv(h_, l_, c_, 5), 6), 7)
+    k7  = ta.sma(ta.ema(rsv(h_, l_, c_, 12), 10), 2)
+    k8  = ta.sma(ta.ema(rsv(h_, l_, c_, 20), 12), 2)
+    k9  = ta.rma(rsv(h_, l_, c_, 5), 8)
+    k10 = ta.sma(ta.rma(rsv(h_, l_, c_, 4), 10), 4)
+    k11 = ta.sma(ta.ema(rsv(h_, l_, c_, 16), 5), 6)
+
+    wr0  = ta.sma(rsv(h_, l_, c_, 20), 6)
+    wr1  = ta.sma(rsv(h_, l_, c_, 19), 6)
+    wr2  = ta.sma(rsv(h_, l_, c_, 9), 4)
+    wr3  = ta.sma(rsv(h_, l_, c_, 5), 7)
+    wr4  = ta.sma(rsv(h_, l_, c_, 8), 11)
+    wr5  = rsv(h_, l_, c_, 15)
+    wr6  = rsv(h_, l_, c_, 27)
+    wr7  = ta.sma(rsv(h_, l_, c_, 10), 5)
+    wr8  = ta.sma(rsv(h_, l_, c_, 13), 3)
+    wr9  = ta.sma(rsv(h_, l_, c_, 25), 8)
+    wr10 = ta.sma(rsv(h_, l_, c_, 18), 9)
+
+    rv0  = ta.sma(rsv(h_, l_, c_, 5), 6)
+    rv1  = ta.sma(rsv(h_, l_, c_, 10), 2)
+    rv2  = ta.sma(rsv(h_, l_, c_, 13), 4)
+    rv3  = ta.sma(rsv(h_, l_, c_, 8), 2)
+    rv4  = ta.sma(rsv(h_, l_, c_, 17), 6)
+    rv5  = rsv(h_, l_, c_, 18)
+    rv6  = rsv(h_, l_, c_, 7)
+    rv7  = ta.sma(rsv(h_, l_, c_, 14), 6)
+    rv8  = ta.sma(rsv(h_, l_, c_, 13), 8)
+    rv9  = ta.sma(rsv(h_, l_, c_, 8), 6)
+    rv10 = ta.sma(rsv(h_, l_, c_, 13), 5)
+    rv11 = ta.sma(rsv(h_, l_, c_, 9), 2)
+
+    ec0 = ema_ch(h_, l_, c_, 9)
+    ec1 = ta.sma(ta.ema(ema_ch(h_, l_, c_, 9), 4), 4)
+    ec2 = ta.sma(ta.ema(ema_ch(h_, l_, c_, 16), 2), 3)
+    ec3 = ta.sma(ema_ch(h_, l_, c_, 11), 5)
+    ec4 = ta.sma(ta.ema(ema_ch(h_, l_, c_, 13), 4), 3)
+    ec5 = ta.sma(ta.ema(ema_ch(h_, l_, c_, 4), 2), 5)
+    ec6 = ta.sma(ta.ema(ema_ch(h_, l_, c_, 7), 4), 4)
+    ec7 = ta.sma(ta.ema(ema_ch(h_, l_, c_, 11), 4), 8)
+
+    float _pos = 0.0
+    _pos += 0.213812 * (k2 - 50) + 0.201409 * (rsi4 - 50) + 0.121407 * (rsi1 - 50)
+    _pos += 0.116601 * (k3 - 50) + 0.099171 * (k11 - 50) + 0.087827 * (rsi2 - 50)
+    _pos += 0.079545 * (rsi5 - 50) + 0.071951 * (rma5 - 50) + 0.054721 * (rsi3 - 50)
+    _pos += 0.046986 * (rma6 - 50) + 0.040085 * (rv7 - 50) + 0.040070 * (k7 - 50)
+    _pos += 0.034097 * (wr3 - 50) + 0.030237 * (k6 - 50) + 0.029216 * (rv4 - 50)
+    _pos += 0.028541 * (rsi0 - 50) + 0.028159 * (ec1 - 50) + 0.027423 * (k4 - 50)
+    _pos += 0.027413 * (wr0 - 50) + 0.025415 * (k5 - 50) + 0.025207 * (js - 50)
+    _pos += 0.021995 * (rv0 - 50) + 0.018307 * (wr10 - 50) + 0.016020 * (ec2 - 50)
+    _pos += 0.015426 * (rv9 - 50) + 0.014649 * (rv8 - 50) + 0.012131 * (wr4 - 50)
+    _pos += 0.011604 * (k10 - 50) + 0.009985 * (rma2 - 50) + 0.007627 * (rv10 - 50)
+    _pos += 0.007570 * (wr7 - 50) + 0.007047 * (wr8 - 50) + 0.005443 * (rv2 - 50)
+    _pos += 0.005236 * (ec7 - 50) + 0.004855 * (wr2 - 50) + 0.003991 * (ec3 - 50)
+    _pos += 0.003517 * (rv1 - 50) + 0.003459 * (ec5 - 50) + 0.001092 * (rv6 - 50)
+    _pos += 0.000785 * (rma3 - 50)
+
+    float _neg = 0.0
+    _neg += 0.144114 * (k0 - 50) + 0.093150 * (backbone - 50) + 0.051615 * (wr9 - 50)
+    _neg += 0.046714 * (rma7 - 50) + 0.040571 * (k9 - 50) + 0.038048 * (ec4 - 50)
+    _neg += 0.036706 * (rma8 - 50) + 0.029876 * (rma0 - 50) + 0.028984 * (k8 - 50)
+    _neg += 0.017184 * (ec6 - 50) + 0.015354 * (rsi6 - 50) + 0.014479 * (rma1 - 50)
+    _neg += 0.012078 * (wr1 - 50) + 0.009041 * (rsi7a - 50) + 0.003514 * (rv3 - 50)
+    _neg += 0.002988 * (rv5 - 50) + 0.002645 * (rv11 - 50) + 0.002450 * (rma4 - 50)
+    _neg += 0.001867 * (wr6 - 50) + 0.001479 * (k1 - 50) + 0.001150 * (wr5 - 50)
+    _neg += 0.000788 * (ec0 - 50)
+
+    math.max(0.0, math.min(100.0, 50.0 + _pos - _neg - 0.001112))
+
+// --- SLOW LINE: 11-indicator lag regression, 20 lags, unrolled ---
+calc_slow(h_, l_, c_) =>
+    s21  = rsv(h_, l_, c_, 21)
+    s34  = rsv(h_, l_, c_, 34)
+    s55  = rsv(h_, l_, c_, 55)
+    s110 = rsv(h_, l_, c_, 110)
+    d34  = ta.ema(ta.ema(s34, 7), 7)
+    d55  = ta.ema(ta.ema(s55, 7), 7)
+    d110 = ta.ema(ta.ema(s110, 7), 7)
+    r7   = ta.rsi(c_, 7)
+    r14  = ta.rsi(c_, 14)
+    r21  = ta.rsi(c_, 21)
+    r28  = ta.rsi(c_, 28)
+    ss21 = ta.sma(s21, 14)
+    ss34 = ta.sma(s34, 14)
+    k21  = ta.ema(s21, 7)
+    k34  = ta.ema(s34, 7)
+
+    float v = 0.011613 * d34[0] + 0.009269 * d34[1] + 0.007022 * d34[2] + 0.007261 * d34[3]
+    v += 0.007762 * d34[4] + 0.009662 * d34[5] + 0.011574 * d34[6] + 0.011253 * d34[7]
+    v += 0.009279 * d34[8] + 0.006894 * d34[9] + 0.003418 * d34[10] + 0.002119 * d34[11]
+    v += -0.000443 * d34[12] + 0.003271 * d34[13] + 0.003867 * d34[14] + 0.003054 * d34[15]
+    v += 0.001230 * d34[16] - 0.001623 * d34[17] - 0.006694 * d34[18] - 0.013449 * d34[19]
+
+    v += 0.028090 * d55[0] + 0.095102 * d55[1] - 0.014252 * d55[2] + 0.006321 * d55[3]
+    v += 0.009274 * d55[4] + 0.009860 * d55[5] + 0.028479 * d55[6] + 0.007906 * d55[7]
+    v += 0.016661 * d55[8] + 0.011982 * d55[9] + 0.036443 * d55[10] + 0.010575 * d55[11]
+    v += -0.088282 * d55[12] - 0.014570 * d55[13] + 0.012610 * d55[14] + 0.009447 * d55[15]
+    v += -0.005689 * d55[16] - 0.008178 * d55[17] + 0.031974 * d55[18] - 0.018041 * d55[19]
+
+    v += 0.014799 * d110[0] - 0.021189 * d110[1] + 0.007108 * d110[2] + 0.016274 * d110[3]
+    v += -0.016496 * d110[4] + 0.005638 * d110[5] - 0.004042 * d110[6] - 0.004360 * d110[7]
+    v += 0.000557 * d110[8] - 0.006471 * d110[9] + 0.017420 * d110[10] + 0.000227 * d110[11]
+    v += -0.019428 * d110[12] + 0.017252 * d110[13] - 0.007319 * d110[14] - 0.006344 * d110[15]
+    v += 0.013542 * d110[16] - 0.003302 * d110[17] - 0.011657 * d110[18] + 0.007844 * d110[19]
+
+    v += 0.010600 * r7[0] + 0.006711 * r7[1] + 0.006323 * r7[2] + 0.005156 * r7[3]
+    v += 0.006394 * r7[4] + 0.003896 * r7[5] + 0.005538 * r7[6] + 0.005478 * r7[7]
+    v += 0.005766 * r7[8] + 0.003674 * r7[9] + 0.002912 * r7[10] + 0.000290 * r7[11]
+    v += -0.001696 * r7[12] - 0.000762 * r7[13] - 0.000177 * r7[14] - 0.000579 * r7[15]
+    v += -0.002588 * r7[16] - 0.002818 * r7[17] - 0.002628 * r7[18] - 0.003905 * r7[19]
+
+    v += -0.061088 * r14[0] + 0.041255 * r14[1] + 0.059672 * r14[2] + 0.068483 * r14[3]
+    v += 0.067651 * r14[4] + 0.041009 * r14[5] + 0.013510 * r14[6] - 0.001921 * r14[7]
+    v += -0.019464 * r14[8] - 0.020148 * r14[9] - 0.005365 * r14[10] + 0.023770 * r14[11]
+    v += 0.022073 * r14[12] + 0.005758 * r14[13] - 0.008113 * r14[14] - 0.002834 * r14[15]
+    v += 0.016133 * r14[16] + 0.004824 * r14[17] + 0.009823 * r14[18] + 0.008201 * r14[19]
+
+    v += 0.162788 * r21[0] - 0.034318 * r21[1] - 0.063471 * r21[2] - 0.065174 * r21[3]
+    v += -0.071084 * r21[4] - 0.056123 * r21[5] - 0.025443 * r21[6] + 0.004325 * r21[7]
+    v += 0.026711 * r21[8] + 0.039479 * r21[9] + 0.003377 * r21[10] - 0.049590 * r21[11]
+    v += -0.052283 * r21[12] - 0.014173 * r21[13] + 0.019210 * r21[14] + 0.003987 * r21[15]
+    v += -0.038670 * r21[16] + 0.001753 * r21[17] - 0.013562 * r21[18] - 0.005857 * r21[19]
+
+    v += -0.075253 * r28[0] + 0.037649 * r28[1] + 0.058878 * r28[2] + 0.055194 * r28[3]
+    v += 0.065402 * r28[4] + 0.064843 * r28[5] + 0.051853 * r28[6] + 0.031932 * r28[7]
+    v += 0.016380 * r28[8] + 0.000786 * r28[9] + 0.011457 * r28[10] + 0.032265 * r28[11]
+    v += 0.036801 * r28[12] + 0.013018 * r28[13] - 0.008324 * r28[14] + 0.002671 * r28[15]
+    v += 0.027764 * r28[16] - 0.002566 * r28[17] + 0.005781 * r28[18] - 0.003149 * r28[19]
+
+    v += 0.015516 * ss21[0] + 0.005477 * ss21[1] + 0.004087 * ss21[2] + 0.001746 * ss21[3]
+    v += 0.000475 * ss21[4] - 0.002242 * ss21[5] + 0.058249 * ss21[6] + 0.031722 * ss21[7]
+    v += 0.026432 * ss21[8] + 0.031674 * ss21[9] + 0.014977 * ss21[10] + 0.001819 * ss21[11]
+    v += 0.004832 * ss21[12] + 0.001993 * ss21[13] + 0.005596 * ss21[14] + 0.006630 * ss21[15]
+    v += -0.001996 * ss21[16] + 0.002799 * ss21[17] + 0.006857 * ss21[18] + 0.003134 * ss21[19]
+
+    v += 0.011444 * ss34[0] + 0.009522 * ss34[1] + 0.006637 * ss34[2] + 0.005955 * ss34[3]
+    v += 0.005726 * ss34[4] + 0.005525 * ss34[5] - 0.040990 * ss34[6] - 0.047944 * ss34[7]
+    v += -0.029366 * ss34[8] - 0.034226 * ss34[9] - 0.015542 * ss34[10] - 0.001460 * ss34[11]
+    v += -0.004752 * ss34[12] - 0.000286 * ss34[13] - 0.003165 * ss34[14] - 0.004750 * ss34[15]
+    v += 0.001988 * ss34[16] - 0.006057 * ss34[17] - 0.004985 * ss34[18] + 0.003015 * ss34[19]
+
+    v += 0.040519 * k21[0] + 0.010403 * k21[1] + 0.016217 * k21[2] + 0.013529 * k21[3]
+    v += 0.014619 * k21[4] + 0.013219 * k21[5] - 0.005146 * k21[6] + 0.000882 * k21[7]
+    v += -0.001023 * k21[8] - 0.003210 * k21[9] + 0.001334 * k21[10] - 0.000281 * k21[11]
+    v += -0.025089 * k21[12] - 0.022604 * k21[13] - 0.014098 * k21[14] - 0.015571 * k21[15]
+    v += -0.011929 * k21[16] - 0.013074 * k21[17] - 0.014920 * k21[18] - 0.013486 * k21[19]
+
+    v += 0.018646 * k34[0] + 0.016010 * k34[1] + 0.006305 * k34[2] + 0.005760 * k34[3]
+    v += 0.002060 * k34[4] + 0.003926 * k34[5] + 0.012538 * k34[6] + 0.017176 * k34[7]
+    v += 0.016433 * k34[8] + 0.017325 * k34[9] + 0.007312 * k34[10] + 0.009807 * k34[11]
+    v += -0.011584 * k34[12] + 0.001481 * k34[13] + 0.006306 * k34[14] + 0.008527 * k34[15]
+    v += 0.009788 * k34[16] + 0.013590 * k34[17] + 0.013568 * k34[18] + 0.020209 * k34[19]
+
+    math.max(0.0, math.min(100.0, -0.000329 + v))
+
+// --- HIGH LINE: 12-indicator lag regression, 20 lags, unrolled ---
+calc_high(h_, l_, c_) =>
+    s34  = rsv(h_, l_, c_, 34)
+    s55  = rsv(h_, l_, c_, 55)
+    s89  = rsv(h_, l_, c_, 89)
+    s110 = rsv(h_, l_, c_, 110)
+    d34  = ta.ema(ta.ema(s34, 7), 7)
+    d55  = ta.ema(ta.ema(s55, 7), 7)
+    d89  = ta.ema(ta.ema(s89, 7), 7)
+    d110 = ta.ema(ta.ema(s110, 7), 7)
+    r7   = ta.rsi(c_, 7)
+    r14  = ta.rsi(c_, 14)
+    r21  = ta.rsi(c_, 21)
+    r28  = ta.rsi(c_, 28)
+    ss55_14  = ta.sma(s55, 14)
+    ss55_21  = ta.sma(s55, 21)
+    ss89_21  = ta.sma(s89, 21)
+    ss110_21 = ta.sma(s110, 21)
+
+    float v = -0.034682 * d34[0] + 0.078492 * d34[1] - 0.011595 * d34[2] - 0.020440 * d34[3]
+    v += -0.001636 * d34[4] + 0.031501 * d34[5] + 0.000417 * d34[6] + 0.000261 * d34[7]
+    v += 0.012530 * d34[8] - 0.006518 * d34[9] + 0.012268 * d34[10] + 0.010538 * d34[11]
+    v += -0.003624 * d34[12] + 0.002617 * d34[13] + 0.021261 * d34[14] + 0.013500 * d34[15]
+    v += -0.021524 * d34[16] - 0.060787 * d34[17] + 0.218240 * d34[18] - 0.149229 * d34[19]
+
+    v += 0.056001 * d55[0] - 0.021853 * d55[1] + 0.002692 * d55[2] + 0.005483 * d55[3]
+    v += -0.005212 * d55[4] + 0.093827 * d55[5] - 0.058005 * d55[6] + 0.019896 * d55[7]
+    v += -0.037250 * d55[8] - 0.031710 * d55[9] - 0.061395 * d55[10] - 0.046439 * d55[11]
+    v += 0.024518 * d55[12] - 0.109702 * d55[13] + 0.013666 * d55[14] - 0.053587 * d55[15]
+    v += -0.038998 * d55[16] - 0.065576 * d55[17] - 0.143675 * d55[18] - 0.110172 * d55[19]
+
+    v += 0.344625 * d89[0] - 0.377660 * d89[1] + 0.096840 * d89[2] + 0.019782 * d89[3]
+    v += 0.024603 * d89[4] + 0.024087 * d89[5] + 0.023775 * d89[6] + 0.002771 * d89[7]
+    v += 0.032476 * d89[8] + 0.029067 * d89[9] + 0.030266 * d89[10] + 0.011038 * d89[11]
+    v += 0.050205 * d89[12] + 0.063936 * d89[13] - 0.045893 * d89[14] + 0.022393 * d89[15]
+    v += 0.043277 * d89[16] + 0.024349 * d89[17] - 0.021765 * d89[18] + 0.105122 * d89[19]
+
+    v += -0.271448 * d110[0] + 0.293404 * d110[1] - 0.140395 * d110[2] - 0.138223 * d110[3]
+    v += -0.061995 * d110[4] - 0.094027 * d110[5] - 0.031397 * d110[6] - 0.087827 * d110[7]
+    v += -0.048666 * d110[8] - 0.111147 * d110[9] - 0.001565 * d110[10] - 0.059085 * d110[11]
+    v += -0.132700 * d110[12] - 0.020910 * d110[13] - 0.074235 * d110[14] - 0.059768 * d110[15]
+    v += -0.055182 * d110[16] - 0.078196 * d110[17] - 0.023690 * d110[18] - 0.199428 * d110[19]
+
+    v += -0.007696 * r7[0] - 0.000296 * r7[1] + 0.002236 * r7[2] + 0.003365 * r7[3]
+    v += -0.000866 * r7[4] + 0.001619 * r7[5] + 0.000394 * r7[6] + 0.004459 * r7[7]
+    v += 0.007436 * r7[8] + 0.006042 * r7[9] + 0.000665 * r7[10] - 0.003729 * r7[11]
+    v += -0.003018 * r7[12] - 0.002807 * r7[13] - 0.001704 * r7[14] + 0.000269 * r7[15]
+    v += -0.001102 * r7[16] - 0.002786 * r7[17] - 0.002753 * r7[18] - 0.018390 * r7[19]
+
+    v += 0.057945 * r14[0] + 0.016176 * r14[1] - 0.003444 * r14[2] + 0.009201 * r14[3]
+    v += 0.045929 * r14[4] + 0.013865 * r14[5] + 0.010375 * r14[6] - 0.002248 * r14[7]
+    v += -0.030801 * r14[8] - 0.045525 * r14[9] + 0.006331 * r14[10] + 0.032626 * r14[11]
+    v += 0.013140 * r14[12] + 0.017676 * r14[13] + 0.009372 * r14[14] + 0.005253 * r14[15]
+    v += 0.011618 * r14[16] + 0.052689 * r14[17] + 0.016128 * r14[18] + 0.165241 * r14[19]
+
+    v += -0.109029 * r21[0] - 0.055421 * r21[1] - 0.000280 * r21[2] - 0.046896 * r21[3]
+    v += -0.112862 * r21[4] - 0.065450 * r21[5] - 0.028877 * r21[6] - 0.057151 * r21[7]
+    v += 0.020202 * r21[8] + 0.089881 * r21[9] - 0.039806 * r21[10] - 0.096178 * r21[11]
+    v += -0.010255 * r21[12] - 0.033819 * r21[13] - 0.027190 * r21[14] - 0.041451 * r21[15]
+    v += -0.061901 * r21[16] - 0.126450 * r21[17] - 0.079374 * r21[18] - 0.408122 * r21[19]
+
+    v += 0.095949 * r28[0] + 0.094630 * r28[1] + 0.059553 * r28[2] + 0.095594 * r28[3]
+    v += 0.131035 * r28[4] + 0.098120 * r28[5] + 0.050584 * r28[6] + 0.093807 * r28[7]
+    v += 0.020956 * r28[8] - 0.034021 * r28[9] + 0.046379 * r28[10] + 0.079306 * r28[11]
+    v += 0.003812 * r28[12] + 0.024137 * r28[13] + 0.024591 * r28[14] + 0.043825 * r28[15]
+    v += 0.059250 * r28[16] + 0.079316 * r28[17] + 0.070940 * r28[18] + 0.275338 * r28[19]
+
+    v += 0.012876 * ss55_14[0] - 0.007906 * ss55_14[1] - 0.018386 * ss55_14[2] - 0.033227 * ss55_14[3]
+    v += -0.008216 * ss55_14[4] - 0.107675 * ss55_14[5] - 0.029864 * ss55_14[6] - 0.006526 * ss55_14[7]
+    v += 0.034956 * ss55_14[8] + 0.042072 * ss55_14[9] + 0.083021 * ss55_14[10] + 0.068627 * ss55_14[11]
+    v += 0.043138 * ss55_14[12] + 0.034477 * ss55_14[13] + 0.046249 * ss55_14[14] + 0.029841 * ss55_14[15]
+    v += 0.034470 * ss55_14[16] + 0.052170 * ss55_14[17] + 0.017162 * ss55_14[18] + 0.067209 * ss55_14[19]
+
+    v += 0.018312 * ss55_21[0] + 0.021312 * ss55_21[1] + 0.024979 * ss55_21[2] + 0.084831 * ss55_21[3]
+    v += 0.041693 * ss55_21[4] + 0.050343 * ss55_21[5] + 0.048175 * ss55_21[6] + 0.016754 * ss55_21[7]
+    v += 0.016615 * ss55_21[8] + 0.013791 * ss55_21[9] - 0.016855 * ss55_21[10] + 0.010023 * ss55_21[11]
+    v += -0.048562 * ss55_21[12] + 0.072910 * ss55_21[13] - 0.006640 * ss55_21[14] + 0.003489 * ss55_21[15]
+    v += 0.020819 * ss55_21[16] - 0.003571 * ss55_21[17] + 0.025473 * ss55_21[18] + 0.015509 * ss55_21[19]
+
+    v += 0.017256 * ss89_21[0] - 0.112968 * ss89_21[1] - 0.007141 * ss89_21[2] + 0.009010 * ss89_21[3]
+    v += -0.035647 * ss89_21[4] - 0.037635 * ss89_21[5] - 0.056402 * ss89_21[6] - 0.039311 * ss89_21[7]
+    v += -0.024456 * ss89_21[8] - 0.038150 * ss89_21[9] - 0.029293 * ss89_21[10] - 0.017509 * ss89_21[11]
+    v += -0.014445 * ss89_21[12] - 0.071133 * ss89_21[13] + 0.007059 * ss89_21[14] + 0.025044 * ss89_21[15]
+    v += 0.003892 * ss89_21[16] - 0.003146 * ss89_21[17] - 0.013615 * ss89_21[18] - 0.024274 * ss89_21[19]
+
+    v += 0.016949 * ss110_21[0] + 0.193423 * ss110_21[1] + 0.115007 * ss110_21[2] + 0.213509 * ss110_21[3]
+    v += 0.200393 * ss110_21[4] + 0.146609 * ss110_21[5] + 0.135669 * ss110_21[6] + 0.113278 * ss110_21[7]
+    v += 0.078040 * ss110_21[8] + 0.070403 * ss110_21[9] + 0.046729 * ss110_21[10] + 0.031305 * ss110_21[11]
+    v += 0.026468 * ss110_21[12] + 0.032870 * ss110_21[13] + 0.036421 * ss110_21[14] - 0.006982 * ss110_21[15]
+    v += -0.001165 * ss110_21[16] + 0.044326 * ss110_21[17] - 0.040792 * ss110_21[18] + 0.100863 * ss110_21[19]
+
+    math.max(0.0, math.min(100.0, 0.420681 + v))
+
+// --- COMPUTE OSCILLATORS (pulled from 120m, strategy runs on 1m) ---
+fast_val = request.security(syminfo.tickerid, "120", calc_fast(high, low, close), lookahead=barmerge.lookahead_off)
+slow_val = request.security(syminfo.tickerid, "120", calc_slow(high, low, close), lookahead=barmerge.lookahead_off)
+high_val = request.security(syminfo.tickerid, "120", calc_high(high, low, close), lookahead=barmerge.lookahead_off)
+
+// --- SIGNAL CONDITIONS ---
+atr_pct  = request.security(syminfo.tickerid, "120", ta.atr(14) / close * 100.0, lookahead=barmerge.lookahead_off)
+
+// LTF slow filter: fast must still be below slow on 5m OR 7m at entry
+// (confirms the short-term bounce hasn't already run — catching it early)
+fast_5m  = request.security(syminfo.tickerid, "5",  calc_fast(high, low, close), lookahead=barmerge.lookahead_off)
+slow_5m  = request.security(syminfo.tickerid, "5",  calc_slow(high, low, close), lookahead=barmerge.lookahead_off)
+fast_7m  = request.security(syminfo.tickerid, "7",  calc_fast(high, low, close), lookahead=barmerge.lookahead_off)
+slow_7m  = request.security(syminfo.tickerid, "7",  calc_slow(high, low, close), lookahead=barmerge.lookahead_off)
+ltf_ok   = (fast_5m < slow_5m) or (fast_7m < slow_7m)
+
+os_cond  = fast_val < i_os_level
+cross_hi = ta.crossover(fast_val, high_val)
+gap_ok   = (fast_val - high_val) >= i_min_gap
+vol_ok   = atr_pct >= i_min_vol
+cross_sl = ta.crossunder(fast_val, slow_val)
+
+var int bars_held = 0
+bars_held := strategy.position_size > 0 ? nz(bars_held[1]) + 1 : 0
+
+// --- STRATEGY EXECUTION ---
+if os_cond and cross_hi and gap_ok and vol_ok and ltf_ok and strategy.position_size == 0
+    strategy.entry("Long", strategy.long, comment="OSxHi")
+
+if strategy.position_size > 0 and cross_sl
+    strategy.close("Long", comment="Slx")
+
+// --- PLOTS ---
+plot(i_show_osc ? fast_val : na, title="Fast", color=color.white, linewidth=2)
+plot(i_show_osc ? slow_val : na, title="Slow", color=color.orange, linewidth=1)
+plot(i_show_osc ? high_val : na, title="High", color=color.blue, linewidth=1)
+
+hline(i_os_level, "OS", color=color.new(color.green, 60), linestyle=hline.style_dashed)
+hline(65, "OB", color=color.new(color.red, 60), linestyle=hline.style_dashed)
+hline(50, "Mid", color=color.new(color.gray, 80), linestyle=hline.style_dotted)
+
+plotshape(
+     os_cond and cross_hi and gap_ok and vol_ok and ltf_ok and strategy.position_size[1] == 0,
+     title="Entry",
+     style=shape.triangleup,
+     location=location.bottom,
+     color=color.lime,
+     size=size.small)
+
+plotshape(
+     strategy.position_size[1] > 0 and cross_sl,
+     title="Slow Exit",
+     style=shape.triangledown,
+     location=location.top,
+     color=color.orange,
+     size=size.small)
+
+
+bgcolor(strategy.position_size > 0 ? color.new(color.green, 92) : na)
+
+// --- INFO TABLE ---
+var table tbl = table.new(position.top_right, 2, 4, bgcolor=color.new(color.black, 60), border_width=1)
+
+if barstate.islast
+    table.cell(tbl, 0, 0, "Fast", text_color=color.gray, text_size=size.small)
+    table.cell(tbl, 1, 0, str.tostring(fast_val, "#.1"),
+         text_color=fast_val < i_os_level ? color.lime : color.white, text_size=size.small)
+
+    table.cell(tbl, 0, 1, "High", text_color=color.gray, text_size=size.small)
+    table.cell(tbl, 1, 1, str.tostring(high_val, "#.1"),
+         text_color=color.blue, text_size=size.small)
+
+    table.cell(tbl, 0, 2, "Slow", text_color=color.gray, text_size=size.small)
+    table.cell(tbl, 1, 2, str.tostring(slow_val, "#.1"),
+         text_color=color.orange, text_size=size.small)
+
+    table.cell(tbl, 0, 3, "Pos", text_color=color.gray, text_size=size.small)
+    table.cell(tbl, 1, 3, strategy.position_size > 0 ? "LONG" : "Flat",
+         text_color=strategy.position_size > 0 ? color.lime : color.gray, text_size=size.small)

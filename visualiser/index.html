@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jewel Clone V3 — OS+cross 120m Backtest Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    /* ── Reset & Base ─────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #0d1117;
+      --card:     #161b22;
+      --border:   #30363d;
+      --text:     #e6edf3;
+      --muted:    #8b949e;
+      --green:    #3fb950;
+      --red:      #f85149;
+      --blue:     #58a6ff;
+      --yellow:   #d29922;
+      --accent:   #1f6feb;
+      --radius:   8px;
+      --gap:      16px;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    /* ── Layout ───────────────────────────────────────────────── */
+    .page { max-width: 1600px; margin: 0 auto; padding: 24px 20px 40px; }
+
+    h1 {
+      font-size: 20px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    .subtitle { color: var(--muted); font-size: 12px; margin-bottom: 20px; }
+
+    /* ── Metric Cards ─────────────────────────────────────────── */
+    .metrics-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: var(--gap);
+      margin-bottom: 20px;
+    }
+    .metric-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .metric-card .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; }
+    .metric-card .value { font-size: 24px; font-weight: 700; }
+    .metric-card .sub   { color: var(--muted); font-size: 11px; margin-top: 2px; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red);   }
+
+    /* ── Filter Panel ─────────────────────────────────────────── */
+    .filter-panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      margin-bottom: 20px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 24px;
+      align-items: flex-end;
+    }
+    .filter-group { display: flex; flex-direction: column; gap: 6px; min-width: 180px; }
+    .filter-group label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+    .filter-row { display: flex; align-items: center; gap: 10px; }
+    .filter-row input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+      height: 4px;
+      cursor: pointer;
+    }
+    .filter-row .val-display {
+      font-weight: 600;
+      font-size: 13px;
+      min-width: 40px;
+      text-align: right;
+      color: var(--blue);
+    }
+
+    .toggle-wrap { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+    .toggle {
+      position: relative;
+      width: 40px; height: 22px;
+    }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .slider-toggle {
+      position: absolute; inset: 0;
+      background: var(--border);
+      border-radius: 22px;
+      cursor: pointer;
+      transition: background .2s;
+    }
+    .slider-toggle::before {
+      content: "";
+      position: absolute;
+      width: 16px; height: 16px;
+      left: 3px; top: 3px;
+      background: var(--text);
+      border-radius: 50%;
+      transition: transform .2s;
+    }
+    .toggle input:checked + .slider-toggle { background: var(--accent); }
+    .toggle input:checked + .slider-toggle::before { transform: translateX(18px); }
+
+    .apply-btn {
+      background: var(--accent);
+      color: white;
+      border: none;
+      border-radius: var(--radius);
+      padding: 9px 22px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity .15s;
+      align-self: flex-end;
+    }
+    .apply-btn:hover { opacity: .85; }
+    .apply-btn:disabled { opacity: .5; cursor: default; }
+
+    .filter-status { color: var(--muted); font-size: 11px; align-self: flex-end; padding-bottom: 2px; }
+
+    /* ── Chart Grid ───────────────────────────────────────────── */
+    .chart-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: var(--gap);
+      margin-bottom: var(--gap);
+    }
+    .chart-full { grid-column: 1 / -1; }
+
+    .chart-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .chart-card h3 {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      margin-bottom: 12px;
+    }
+    .chart-wrap { position: relative; height: 260px; }
+    .chart-wrap-tall { position: relative; height: 320px; }
+
+    /* ── Trade Table ─────────────────────────────────────────── */
+    .table-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      overflow: auto;
+      max-height: 500px;
+    }
+    .table-card h3 {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      margin-bottom: 12px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    thead th {
+      background: var(--bg);
+      color: var(--muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .04em;
+      padding: 8px 12px;
+      text-align: left;
+      position: sticky;
+      top: 0;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    thead th:hover { color: var(--text); }
+    thead th .sort-arrow { margin-left: 4px; opacity: .5; }
+    tbody tr { border-top: 1px solid var(--border); }
+    tbody tr:hover { background: rgba(255,255,255,.03); }
+    tbody td { padding: 7px 12px; white-space: nowrap; }
+    .win-badge  { color: var(--green); font-weight: 600; }
+    .loss-badge { color: var(--red);   font-weight: 600; }
+    .ltf-on  { color: var(--green); font-size: 11px; }
+    .ltf-off { color: var(--muted); font-size: 11px; }
+
+    /* ── Loading overlay ─────────────────────────────────────── */
+    #loading {
+      position: fixed; inset: 0;
+      background: rgba(13,17,23,.94);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 16px;
+      z-index: 999;
+    }
+    #loading .spinner {
+      width: 40px; height: 40px;
+      border: 3px solid var(--border);
+      border-top-color: var(--blue);
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loading p { color: var(--muted); }
+    #loading.hidden { display: none; }
+  </style>
+</head>
+<body>
+
+<!-- Loading overlay -->
+<div id="loading">
+  <div class="spinner"></div>
+  <p>Loading backtest data&hellip;</p>
+</div>
+
+<div class="page">
+  <h1>Jewel Clone V3 &mdash; OS+cross 120m Strategy Dashboard</h1>
+  <p class="subtitle">BTC/USDT &bull; 5.3 years of 1-minute Tardis data &bull; 5&times; leverage &bull; 8 bps fee &bull; Slow-cross exit only</p>
+
+  <!-- ── Metric cards ── -->
+  <div class="metrics-bar" id="metrics-bar">
+    <div class="metric-card"><div class="label">Total Trades</div><div class="value" id="m-trades">—</div><div class="sub" id="m-trades-yr">— /yr</div></div>
+    <div class="metric-card"><div class="label">Win Rate</div><div class="value" id="m-wr">—</div></div>
+    <div class="metric-card"><div class="label">Avg bps / trade</div><div class="value" id="m-avg">—</div></div>
+    <div class="metric-card"><div class="label">Annual Return</div><div class="value" id="m-ann">—</div></div>
+    <div class="metric-card"><div class="label">Total bps</div><div class="value" id="m-total">—</div></div>
+    <div class="metric-card"><div class="label">Max Drawdown</div><div class="value" id="m-dd">—</div></div>
+    <div class="metric-card"><div class="label">Best Year</div><div class="value" id="m-best">—</div></div>
+    <div class="metric-card"><div class="label">Worst Year</div><div class="value" id="m-worst">—</div></div>
+  </div>
+
+  <!-- ── Filter panel ── -->
+  <div class="filter-panel">
+    <div class="filter-group">
+      <label>Gap min (fast &minus; high at cross)</label>
+      <div class="filter-row">
+        <input type="range" id="gap-slider" min="0" max="3" step="0.25" value="0" />
+        <span class="val-display" id="gap-val">0.00</span>
+      </div>
+    </div>
+    <div class="filter-group">
+      <label>ATR% min (volatility filter)</label>
+      <div class="filter-row">
+        <input type="range" id="vol-slider" min="0" max="0.5" step="0.05" value="0" />
+        <span class="val-display" id="vol-val">0.00</span>
+      </div>
+    </div>
+    <div class="filter-group">
+      <label>LTF filter (5m or 7m under slow)</label>
+      <div class="toggle-wrap">
+        <label class="toggle">
+          <input type="checkbox" id="ltf-toggle" />
+          <span class="slider-toggle"></span>
+        </label>
+        <span id="ltf-label" style="color:var(--muted)">Off</span>
+      </div>
+    </div>
+    <button class="apply-btn" id="apply-btn" onclick="applyFilters()">Apply Filters</button>
+    <span class="filter-status" id="filter-status"></span>
+  </div>
+
+  <!-- ── Charts ── -->
+  <div class="chart-grid">
+    <!-- Equity curve — full width -->
+    <div class="chart-card chart-full">
+      <h3>Equity Curve &mdash; Cumulative bps</h3>
+      <div class="chart-wrap-tall"><canvas id="chart-equity"></canvas></div>
+    </div>
+
+    <!-- Year-by-year -->
+    <div class="chart-card">
+      <h3>Year-by-Year Total bps</h3>
+      <div class="chart-wrap"><canvas id="chart-yearly"></canvas></div>
+    </div>
+
+    <!-- Trade distribution -->
+    <div class="chart-card">
+      <h3>Trade bps Distribution</h3>
+      <div class="chart-wrap"><canvas id="chart-hist"></canvas></div>
+    </div>
+
+    <!-- Scatter: gap vs net_bps -->
+    <div class="chart-card">
+      <h3>Gap vs Net bps (each dot = 1 trade)</h3>
+      <div class="chart-wrap"><canvas id="chart-scatter"></canvas></div>
+    </div>
+
+    <!-- Vol vs net_bps -->
+    <div class="chart-card">
+      <h3>ATR% vs Net bps</h3>
+      <div class="chart-wrap"><canvas id="chart-vol"></canvas></div>
+    </div>
+  </div>
+
+  <!-- ── Trade table ── -->
+  <div class="table-card">
+    <h3>Trade Log (<span id="table-count">0</span> trades)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th onclick="sortTable('entry_date')"># <span class="sort-arrow" id="sort-entry_date"></span></th>
+          <th onclick="sortTable('entry_date')">Entry Date <span class="sort-arrow" id="sort-entry_date2"></span></th>
+          <th onclick="sortTable('exit_date')">Exit Date <span class="sort-arrow"></span></th>
+          <th onclick="sortTable('hold_h')">Hold (h) <span class="sort-arrow"></span></th>
+          <th onclick="sortTable('net_bps')">Net bps <span class="sort-arrow"></span></th>
+          <th onclick="sortTable('gap')">Gap <span class="sort-arrow"></span></th>
+          <th onclick="sortTable('vol_pct')">ATR% <span class="sort-arrow"></span></th>
+          <th onclick="sortTable('year')">Year <span class="sort-arrow"></span></th>
+          <th>W/L</th>
+          <th>LTF</th>
+        </tr>
+      </thead>
+      <tbody id="trade-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+/* ═══════════════════════════════════════════════════════════════
+   State
+   ═══════════════════════════════════════════════════════════════ */
+const API = "http://localhost:8765";
+let allTrades   = [];   // full unfiltered trade list
+let shownTrades = [];   // currently displayed (after filters)
+let sortCol     = "entry_date";
+let sortAsc     = true;
+
+/* Chart instances */
+let charts = {};
+
+/* ═══════════════════════════════════════════════════════════════
+   Chart.js global defaults
+   ═══════════════════════════════════════════════════════════════ */
+Chart.defaults.color           = "#8b949e";
+Chart.defaults.borderColor     = "#30363d";
+Chart.defaults.font.family     = "-apple-system, BlinkMacSystemFont, 'Segoe UI', monospace";
+Chart.defaults.font.size       = 11;
+Chart.defaults.animation       = false;
+
+/* ═══════════════════════════════════════════════════════════════
+   Startup
+   ═══════════════════════════════════════════════════════════════ */
+async function init() {
+  try {
+    const [tradesRes, metricsRes, equityRes, yearlyRes] = await Promise.all([
+      fetch(`${API}/trades`).then(r => r.json()),
+      fetch(`${API}/metrics`).then(r => r.json()),
+      fetch(`${API}/equity`).then(r => r.json()),
+      fetch(`${API}/yearly`).then(r => r.json()),
+    ]);
+
+    allTrades   = tradesRes;
+    shownTrades = [...allTrades];
+
+    renderMetrics(metricsRes);
+    renderEquity(equityRes);
+    renderYearly(yearlyRes);
+    renderHist(allTrades);
+    renderScatter(allTrades, "chart-scatter", "gap",     "Gap (fast−high)");
+    renderScatter(allTrades, "chart-vol",     "vol_pct", "ATR%");
+    renderTable(shownTrades);
+
+    document.getElementById("loading").classList.add("hidden");
+  } catch (err) {
+    document.querySelector("#loading p").textContent =
+      "Error connecting to backend. Is app.py running on port 8765?";
+    console.error(err);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Filter application
+   ═══════════════════════════════════════════════════════════════ */
+async function applyFilters() {
+  const btn = document.getElementById("apply-btn");
+  btn.disabled = true;
+  btn.textContent = "Applying…";
+  document.getElementById("filter-status").textContent = "";
+
+  const gap_min    = parseFloat(document.getElementById("gap-slider").value);
+  const vol_min    = parseFloat(document.getElementById("vol-slider").value);
+  const ltf_filter = document.getElementById("ltf-toggle").checked;
+
+  try {
+    const params = new URLSearchParams({ gap_min, vol_min, ltf_filter });
+    const res    = await fetch(`${API}/filters?${params}`).then(r => r.json());
+
+    shownTrades = res.trades;
+    renderMetrics(res.metrics);
+    renderEquity(res.equity);
+    renderYearly(res.yearly);
+    renderHist(res.trades);
+    renderScatter(res.trades, "chart-scatter", "gap",     "Gap (fast−high)");
+    renderScatter(res.trades, "chart-vol",     "vol_pct", "ATR%");
+    renderTable(res.trades);
+
+    document.getElementById("filter-status").textContent =
+      `${res.metrics.n_trades} trades match filters`;
+  } catch (err) {
+    document.getElementById("filter-status").textContent = "Filter error — see console";
+    console.error(err);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Apply Filters";
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Slider live update
+   ═══════════════════════════════════════════════════════════════ */
+document.getElementById("gap-slider").addEventListener("input", function () {
+  document.getElementById("gap-val").textContent = parseFloat(this.value).toFixed(2);
+});
+document.getElementById("vol-slider").addEventListener("input", function () {
+  document.getElementById("vol-val").textContent = parseFloat(this.value).toFixed(2);
+});
+document.getElementById("ltf-toggle").addEventListener("change", function () {
+  document.getElementById("ltf-label").textContent = this.checked ? "On" : "Off";
+  document.getElementById("ltf-label").style.color = this.checked ? "var(--green)" : "var(--muted)";
+});
+
+/* ═══════════════════════════════════════════════════════════════
+   Metrics cards
+   ═══════════════════════════════════════════════════════════════ */
+function renderMetrics(m) {
+  setText("m-trades",    m.n_trades.toLocaleString());
+  setText("m-trades-yr", `${(m.trades_per_year || 0).toFixed(1)} / yr`);
+
+  const wr = m.win_rate || 0;
+  setColored("m-wr", `${wr.toFixed(1)}%`, wr >= 50);
+
+  const avg = m.avg_bps || 0;
+  setColored("m-avg", fmtBps(avg), avg >= 0);
+
+  const ann = m.annual_pct || 0;
+  setColored("m-ann", `${ann >= 0 ? "+" : ""}${ann.toFixed(1)}%`, ann >= 0);
+
+  const tot = m.total_bps || 0;
+  setColored("m-total", fmtBps(tot), tot >= 0);
+
+  const dd = m.max_drawdown_bps || 0;
+  el("m-dd").textContent = fmtBps(dd);
+  el("m-dd").className   = "value neg";
+
+  setText("m-best",  m.best_year  ? String(m.best_year)  : "—");
+  setText("m-worst", m.worst_year ? String(m.worst_year) : "—");
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Equity curve
+   ═══════════════════════════════════════════════════════════════ */
+function renderEquity(data) {
+  const labels = data.map(d => d.date.slice(0, 10));
+  const values = data.map(d => d.cum_bps);
+  const lastVal = values.length ? values[values.length - 1] : 0;
+  const color   = lastVal >= 0 ? "#3fb950" : "#f85149";
+
+  const cfg = {
+    type: "line",
+    data: {
+      labels,
+      datasets: [{
+        label: "Cumulative bps",
+        data: values,
+        borderColor: color,
+        backgroundColor: hexAlpha(color, 0.08),
+        borderWidth: 1.5,
+        pointRadius: 0,
+        fill: true,
+        tension: 0.1,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => ` ${ctx.parsed.y.toFixed(0)} bps`,
+          }
+        }
+      },
+      scales: {
+        x: { ticks: { maxTicksLimit: 12, maxRotation: 0 } },
+        y: { ticks: { callback: v => `${v.toFixed(0)} bps` } },
+      }
+    }
+  };
+  rebuildChart("chart-equity", cfg);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Year-by-year
+   ═══════════════════════════════════════════════════════════════ */
+function renderYearly(data) {
+  const labels  = data.map(d => String(d.year));
+  const values  = data.map(d => d.total_bps);
+  const colors  = values.map(v => v >= 0 ? "#3fb950" : "#f85149");
+
+  const cfg = {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [{
+        label: "Total bps",
+        data: values,
+        backgroundColor: colors,
+        borderRadius: 4,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            afterLabel: (ctx) => {
+              const d = data[ctx.dataIndex];
+              return [`N=${d.n_trades}  WR=${d.win_rate.toFixed(0)}%  avg=${d.avg_bps.toFixed(0)} bps`];
+            }
+          }
+        }
+      },
+      scales: {
+        y: { ticks: { callback: v => `${v.toFixed(0)}` } },
+      }
+    }
+  };
+  rebuildChart("chart-yearly", cfg);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Histogram of net_bps
+   ═══════════════════════════════════════════════════════════════ */
+function renderHist(trades) {
+  if (!trades || trades.length === 0) {
+    rebuildChart("chart-hist", emptyChart("No data"));
+    return;
+  }
+  const vals = trades.map(t => t.net_bps).filter(v => v != null);
+  const min  = Math.min(...vals);
+  const max  = Math.max(...vals);
+  const bins = 30;
+  const width = (max - min) / bins || 1;
+
+  const counts = new Array(bins).fill(0);
+  const colors = new Array(bins);
+  vals.forEach(v => {
+    const idx = Math.min(Math.floor((v - min) / width), bins - 1);
+    counts[idx]++;
+  });
+  const midpoints = counts.map((_, i) => min + (i + 0.5) * width);
+  midpoints.forEach((m, i) => { colors[i] = m >= 0 ? "#3fb950" : "#f85149"; });
+
+  const cfg = {
+    type: "bar",
+    data: {
+      labels: midpoints.map(v => v.toFixed(0)),
+      datasets: [{
+        label: "Trades",
+        data: counts,
+        backgroundColor: colors,
+        borderRadius: 2,
+        barPercentage: 0.95,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { title: ctx => `${ctx[0].label} bps` } }
+      },
+      scales: {
+        x: { ticks: { maxTicksLimit: 10 } },
+        y: { ticks: { stepSize: 1 } },
+      }
+    }
+  };
+  rebuildChart("chart-hist", cfg);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Scatter plots
+   ═══════════════════════════════════════════════════════════════ */
+function renderScatter(trades, canvasId, xField, xLabel) {
+  if (!trades || trades.length === 0) {
+    rebuildChart(canvasId, emptyChart("No data"));
+    return;
+  }
+  const wins   = trades.filter(t => t.win);
+  const losses = trades.filter(t => !t.win);
+
+  const cfg = {
+    type: "scatter",
+    data: {
+      datasets: [
+        {
+          label: "Win",
+          data: wins.map(t => ({ x: t[xField], y: t.net_bps })),
+          backgroundColor: hexAlpha("#3fb950", 0.55),
+          pointRadius: 3,
+        },
+        {
+          label: "Loss",
+          data: losses.map(t => ({ x: t[xField], y: t.net_bps })),
+          backgroundColor: hexAlpha("#f85149", 0.55),
+          pointRadius: 3,
+        },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: true, position: "top", labels: { boxWidth: 10 } },
+        tooltip: {
+          callbacks: {
+            label: ctx => ` ${xLabel}=${ctx.parsed.x.toFixed(3)}  net=${ctx.parsed.y.toFixed(0)} bps`,
+          }
+        }
+      },
+      scales: {
+        x: { title: { display: true, text: xLabel } },
+        y: { title: { display: true, text: "Net bps" }, ticks: { callback: v => `${v.toFixed(0)}` } },
+      }
+    }
+  };
+  rebuildChart(canvasId, cfg);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Trade table
+   ═══════════════════════════════════════════════════════════════ */
+let _sortCol = "entry_date";
+let _sortAsc = true;
+
+function sortTable(col) {
+  if (_sortCol === col) _sortAsc = !_sortAsc;
+  else { _sortCol = col; _sortAsc = true; }
+  renderTable(shownTrades);
+}
+
+function renderTable(trades) {
+  if (!trades) trades = [];
+  document.getElementById("table-count").textContent = trades.length.toLocaleString();
+
+  const sorted = [...trades].sort((a, b) => {
+    const av = a[_sortCol], bv = b[_sortCol];
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    return _sortAsc ? (av < bv ? -1 : av > bv ? 1 : 0) : (av < bv ? 1 : av > bv ? -1 : 0);
+  });
+
+  const MAX_ROWS = 500;
+  const rows = sorted.slice(0, MAX_ROWS);
+  const tbody = document.getElementById("trade-tbody");
+
+  const html = rows.map((t, idx) => {
+    const net     = t.net_bps != null ? t.net_bps.toFixed(0) : "—";
+    const cls     = t.win ? "win-badge" : "loss-badge";
+    const wl      = t.win ? "W" : "L";
+    const ltfCls  = t.ltf_ok ? "ltf-on" : "ltf-off";
+    const ltfTxt  = t.ltf_ok ? "yes" : "—";
+    const entryD  = t.entry_date ? t.entry_date.slice(0, 16).replace("T", " ") : "—";
+    const exitD   = t.exit_date  ? t.exit_date.slice(0, 16).replace("T", " ")  : "—";
+    const holdH   = t.hold_h != null ? t.hold_h.toFixed(1) : "—";
+    const gap     = t.gap != null ? t.gap.toFixed(3) : "—";
+    const vol     = t.vol_pct != null ? t.vol_pct.toFixed(3) : "—";
+    return `<tr>
+      <td style="color:var(--muted)">${idx + 1}</td>
+      <td>${entryD}</td>
+      <td>${exitD}</td>
+      <td>${holdH}</td>
+      <td class="${cls}">${net >= 0 ? "+" : ""}${net}</td>
+      <td>${gap}</td>
+      <td>${vol}</td>
+      <td>${t.year || "—"}</td>
+      <td class="${cls}">${wl}</td>
+      <td class="${ltfCls}">${ltfTxt}</td>
+    </tr>`;
+  }).join("");
+
+  tbody.innerHTML = html + (sorted.length > MAX_ROWS
+    ? `<tr><td colspan="10" style="color:var(--muted);text-align:center;padding:10px">Showing first ${MAX_ROWS} of ${sorted.length} trades</td></tr>`
+    : "");
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Chart helpers
+   ═══════════════════════════════════════════════════════════════ */
+function rebuildChart(id, cfg) {
+  if (charts[id]) { charts[id].destroy(); }
+  const canvas = document.getElementById(id);
+  if (!canvas) return;
+  charts[id] = new Chart(canvas, cfg);
+}
+
+function emptyChart(msg) {
+  return {
+    type: "bar",
+    data: { labels: [msg], datasets: [{ data: [0] }] },
+    options: { plugins: { legend: { display: false } } }
+  };
+}
+
+function hexAlpha(hex, a) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   DOM helpers
+   ═══════════════════════════════════════════════════════════════ */
+function el(id) { return document.getElementById(id); }
+
+function setText(id, txt) {
+  const e = document.getElementById(id);
+  if (e) e.textContent = txt;
+}
+
+function setColored(id, txt, positive) {
+  const e = document.getElementById(id);
+  if (!e) return;
+  e.textContent = txt;
+  e.className   = "value " + (positive ? "pos" : "neg");
+}
+
+function fmtBps(v) {
+  return `${v >= 0 ? "+" : ""}${v.toFixed(0)} bps`;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Boot
+   ═══════════════════════════════════════════════════════════════ */
+init();
+</script>
+</body>
+</html>

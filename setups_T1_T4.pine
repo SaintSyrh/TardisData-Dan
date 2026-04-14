@@ -1,0 +1,367 @@
+// ═══════════════════════════════════════════════════════════════════════
+// Exhaustion Setups — T1 / T2 / T3 / T4
+// Derived from 5.3-year BTCUSDT 1-min backtest
+// Run on a 15m chart.
+//
+// Setups:
+//   T1 — Bear Relief Long        (4H bear  + 15m both OS + slope decel)
+//   T2 — Ranging Washout Long    (4H range + 15m+60m both OS)
+//   T3 — Bear Capitulation Long  (4H bear  + 15m+60m both OS)
+//   T4 — Ranging Exhaustion Short(4H range + 4H bearish div + 15m both OB)
+//
+// Exit:
+//   Trailing stop : ATR-based, ratchets with price every bar
+//   Take profit   : Fixed RR from entry — whichever hits first wins
+//   Max hold      : 32 bars on 15m chart = 8 hours
+//
+// Trail mechanic:
+//   Long  — stop starts at entry - N×ATR, moves UP every bar to close - N×ATR
+//           (never moves down, locks in profit as price rises)
+//   Short — stop starts at entry + N×ATR, moves DOWN every bar to close + N×ATR
+//           (never moves up, locks in profit as price falls)
+//
+// Oscillator proxies:
+//   fast = Stochastic(14)   — replace with Jewel Clone V3 fast if available
+//   slow = SMA(Stoch(21),3) — replace with Jewel Clone V3 slow if available
+//
+// Backtest results (5x leverage, 0.04% fees, fixed stops):
+//   T1 → +148% annual  |  50% WR  |  ATR×3   RR 2:1  |  22 trades/yr
+//   T2 → +69%  annual  |  51% WR  |  ATR×3   RR 3:1  |  99 trades/yr
+//   T3 → +20%  annual  |  44% WR  |  ATR×2   RR 3:1  |  21 trades/yr
+//   T4 → +37%  annual  |  47% WR  |  ATR×2.5 RR 1.5:1|  73 trades/yr
+// ═══════════════════════════════════════════════════════════════════════
+
+//@version=5
+strategy("Exhaustion Setups T1-T4 [BTCUSDT 15m]",
+     overlay            = true,
+     default_qty_type   = strategy.cash,
+     default_qty_value  = 10000,
+     initial_capital    = 10000,
+     commission_type    = strategy.commission.percent,
+     commission_value   = 0.04,
+     slippage           = 1,
+     max_bars_back      = 500,
+     calc_on_every_tick = false)
+
+
+// ───────────────────────────────────────────────────────────────────────
+// INPUTS
+// ───────────────────────────────────────────────────────────────────────
+
+var g_setups = "Setup Toggles"
+use_t1 = input.bool(true,  "T1 — Bear Relief Long",         group=g_setups)
+use_t2 = input.bool(true,  "T2 — Ranging Washout Long",     group=g_setups)
+use_t3 = input.bool(true,  "T3 — Bear Capitulation Long",   group=g_setups)
+use_t4 = input.bool(true,  "T4 — Ranging Exhaustion Short", group=g_setups)
+
+var g_exit = "Exit Parameters"
+t1_atr_mult = input.float(3.0, "T1 ATR trail mult", step=0.5, group=g_exit)
+t1_rr       = input.float(2.0, "T1 RR ratio",       step=0.5, group=g_exit)
+t2_atr_mult = input.float(3.0, "T2 ATR trail mult", step=0.5, group=g_exit)
+t2_rr       = input.float(3.0, "T2 RR ratio",       step=0.5, group=g_exit)
+t3_atr_mult = input.float(2.0, "T3 ATR trail mult", step=0.5, group=g_exit)
+t3_rr       = input.float(3.0, "T3 RR ratio",       step=0.5, group=g_exit)
+t4_atr_mult = input.float(2.5, "T4 ATR trail mult", step=0.5, group=g_exit)
+t4_rr       = input.float(1.5, "T4 RR ratio",       step=0.5, group=g_exit)
+
+var g_risk = "Risk"
+leverage      = input.float(5.0, "Leverage",                          step=0.5, group=g_risk)
+max_hold_bars = input.int(32,    "Max hold (bars — 15m chart: 32=8H)",          group=g_risk)
+atr_len       = input.int(14,    "ATR length",                                  group=g_risk)
+
+var g_osc = "Oscillator Thresholds"
+os_thresh = input.float(35.0, "Oversold  threshold (<)", step=1.0, group=g_osc)
+ob_thresh = input.float(65.0, "Overbought threshold (>)",step=1.0, group=g_osc)
+di_len    = input.int(14,     "DI length",                         group=g_osc)
+div_win   = input.int(30,     "Divergence lookback (bars)",        group=g_osc)
+
+var g_regime = "Regime (4H DI spread thresholds)"
+t_bull = input.float( 27.9, "Bull threshold (>)", step=0.1, group=g_regime)
+t_bear = input.float(-29.2, "Bear threshold (<)", step=0.1, group=g_regime)
+
+var g_vis = "Visuals"
+show_labels = input.bool(true, "Show entry labels",       group=g_vis)
+show_trail  = input.bool(true, "Show trailing stop line", group=g_vis)
+
+
+// ───────────────────────────────────────────────────────────────────────
+// OSCILLATOR PROXIES  (15m — current chart)
+// Replace fast_15m / slow_15m with actual Jewel Clone V3 values if available
+// ───────────────────────────────────────────────────────────────────────
+
+fast_15m = ta.stoch(close, high, low, 14)
+slow_15m = ta.sma(ta.stoch(close, high, low, 21), 3)
+
+both_os_15m = fast_15m < os_thresh and slow_15m < os_thresh
+both_ob_15m = fast_15m > ob_thresh and slow_15m > ob_thresh
+
+
+// ───────────────────────────────────────────────────────────────────────
+// SLOPE DECELERATION  (T1)
+// 15m oscillator was falling fast, now slowing — pre-turn signal
+// ───────────────────────────────────────────────────────────────────────
+
+slope_curr     = fast_15m - fast_15m[1]
+slope_prev     = fast_15m[1] - fast_15m[2]
+slope_decel_up = slope_prev < -3 and slope_curr > -1.5
+
+
+// ───────────────────────────────────────────────────────────────────────
+// 60M OSCILLATORS  (T2, T3)
+// ───────────────────────────────────────────────────────────────────────
+
+fast_60m = request.security(syminfo.tickerid, "60",
+     ta.stoch(close, high, low, 14),
+     lookahead=barmerge.lookahead_off)
+
+slow_60m = request.security(syminfo.tickerid, "60",
+     ta.sma(ta.stoch(close, high, low, 21), 3),
+     lookahead=barmerge.lookahead_off)
+
+both_os_60m = fast_60m < os_thresh and slow_60m < os_thresh
+
+
+// ───────────────────────────────────────────────────────────────────────
+// 4H REGIME  (DI spread classification)
+// ───────────────────────────────────────────────────────────────────────
+
+[di_plus_4h, di_minus_4h, _] = request.security(
+     syminfo.tickerid, "240",
+     ta.dmi(di_len, di_len),
+     lookahead=barmerge.lookahead_off)
+
+di_spread_4h = di_plus_4h - di_minus_4h
+
+regime_bull  = di_spread_4h >  t_bull
+regime_range = di_spread_4h >= t_bear and di_spread_4h <= t_bull
+regime_bear  = di_spread_4h <  t_bear
+
+
+// ───────────────────────────────────────────────────────────────────────
+// 4H BEARISH DIVERGENCE  (T4)
+// Price makes new 4H high, 4H oscillator makes lower high
+// ───────────────────────────────────────────────────────────────────────
+
+close_4h = request.security(syminfo.tickerid, "240",
+     close, lookahead=barmerge.lookahead_off)
+
+fast_4h = request.security(syminfo.tickerid, "240",
+     ta.stoch(close, high, low, 14),
+     lookahead=barmerge.lookahead_off)
+
+price_new_high_4h = close_4h > ta.highest(close_4h[1], div_win)
+osc_lower_high_4h = fast_4h  < ta.highest(fast_4h[1],  div_win)
+div_bear_4h       = price_new_high_4h and osc_lower_high_4h
+
+
+// ───────────────────────────────────────────────────────────────────────
+// ATR  (15m — for trail distance calculation)
+// ───────────────────────────────────────────────────────────────────────
+
+atr_val = ta.atr(atr_len)
+
+
+// ───────────────────────────────────────────────────────────────────────
+// ENTRY CONDITIONS  (fresh trigger = first bar condition is true)
+// ───────────────────────────────────────────────────────────────────────
+
+t1_cond  = regime_bear  and both_os_15m and slope_decel_up
+t2_cond  = regime_range and both_os_15m and both_os_60m
+t3_cond  = regime_bear  and both_os_15m and both_os_60m
+t4_cond  = regime_range and div_bear_4h and both_ob_15m
+
+t1_entry = t1_cond and not t1_cond[1]
+t2_entry = t2_cond and not t2_cond[1]
+t3_entry = t3_cond and not t3_cond[1]
+t4_entry = t4_cond and not t4_cond[1]
+
+
+// ───────────────────────────────────────────────────────────────────────
+// TRAILING STOP STATE
+// Persisted across bars with var — updated every bar while in a trade
+// ───────────────────────────────────────────────────────────────────────
+
+var float trail_stop   = na   // current trailing stop price
+var float hard_tp      = na   // fixed take-profit from entry
+var float active_mult  = na   // ATR mult for the active trade
+var int   entry_bar    = na   // bar_index at entry (for timeout)
+var bool  in_long      = false
+var bool  in_short     = false
+
+
+// ───────────────────────────────────────────────────────────────────────
+// POSITION SIZING
+// ───────────────────────────────────────────────────────────────────────
+
+qty = strategy.equity * leverage / close
+
+
+// ───────────────────────────────────────────────────────────────────────
+// ENTRIES
+// Set initial trail stop, hard TP, and state on the entry bar
+// ───────────────────────────────────────────────────────────────────────
+
+if use_t1 and t1_entry and not in_long and not in_short
+    sl_dist     = t1_atr_mult * atr_val
+    trail_stop := close - sl_dist
+    hard_tp    := close + t1_rr * sl_dist
+    active_mult:= t1_atr_mult
+    entry_bar  := bar_index
+    in_long    := true
+    strategy.entry("Long", strategy.long, qty=qty, comment="T1")
+
+if use_t2 and t2_entry and not in_long and not in_short
+    sl_dist     = t2_atr_mult * atr_val
+    trail_stop := close - sl_dist
+    hard_tp    := close + t2_rr * sl_dist
+    active_mult:= t2_atr_mult
+    entry_bar  := bar_index
+    in_long    := true
+    strategy.entry("Long", strategy.long, qty=qty, comment="T2")
+
+if use_t3 and t3_entry and not in_long and not in_short
+    sl_dist     = t3_atr_mult * atr_val
+    trail_stop := close - sl_dist
+    hard_tp    := close + t3_rr * sl_dist
+    active_mult:= t3_atr_mult
+    entry_bar  := bar_index
+    in_long    := true
+    strategy.entry("Long", strategy.long, qty=qty, comment="T3")
+
+if use_t4 and t4_entry and not in_long and not in_short
+    sl_dist     = t4_atr_mult * atr_val
+    trail_stop := close + sl_dist
+    hard_tp    := close - t4_rr * sl_dist
+    active_mult:= t4_atr_mult
+    entry_bar  := bar_index
+    in_short   := true
+    strategy.entry("Short", strategy.short, qty=qty, comment="T4")
+
+
+// ───────────────────────────────────────────────────────────────────────
+// TRAIL UPDATE + EXIT LOGIC
+// Runs every bar while a position is open
+// ───────────────────────────────────────────────────────────────────────
+
+if in_long and not na(trail_stop)
+    // Ratchet stop up — never let it move back down
+    new_stop    = close - active_mult * atr_val
+    trail_stop := math.max(trail_stop, new_stop)
+
+    // Timeout
+    if bar_index - entry_bar >= max_hold_bars
+        strategy.close("Long", comment="Timeout")
+        in_long    := false
+        trail_stop := na
+        hard_tp    := na
+
+    // TP hit
+    else if close >= hard_tp
+        strategy.close("Long", comment="TP")
+        in_long    := false
+        trail_stop := na
+        hard_tp    := na
+
+    // Trail stop hit
+    else if close <= trail_stop
+        strategy.close("Long", comment="Trail SL")
+        in_long    := false
+        trail_stop := na
+        hard_tp    := na
+
+if in_short and not na(trail_stop)
+    // Ratchet stop down — never let it move back up
+    new_stop    = close + active_mult * atr_val
+    trail_stop := math.min(trail_stop, new_stop)
+
+    // Timeout
+    if bar_index - entry_bar >= max_hold_bars
+        strategy.close("Short", comment="Timeout")
+        in_short   := false
+        trail_stop := na
+        hard_tp    := na
+
+    // TP hit
+    else if close <= hard_tp
+        strategy.close("Short", comment="TP")
+        in_short   := false
+        trail_stop := na
+        hard_tp    := na
+
+    // Trail stop hit
+    else if close >= trail_stop
+        strategy.close("Short", comment="Trail SL")
+        in_short   := false
+        trail_stop := na
+        hard_tp    := na
+
+
+// ───────────────────────────────────────────────────────────────────────
+// VISUALS
+// ───────────────────────────────────────────────────────────────────────
+
+// Background: 4H regime
+bgcolor(regime_bear  ? color.new(color.red,   92) : na, title="Bear regime")
+bgcolor(regime_range ? color.new(color.gray,  95) : na, title="Ranging regime")
+bgcolor(regime_bull  ? color.new(color.green, 92) : na, title="Bull regime")
+
+// Trailing stop line
+plot(show_trail and (in_long or in_short) ? trail_stop : na,
+     title    = "Trailing Stop",
+     color    = color.new(color.red, 0),
+     style    = plot.style_linebr,
+     linewidth = 1)
+
+// Hard TP line
+plot(show_trail and (in_long or in_short) ? hard_tp : na,
+     title    = "Take Profit",
+     color    = color.new(color.green, 0),
+     style    = plot.style_linebr,
+     linewidth = 1)
+
+// Entry labels
+if show_labels
+    if t1_entry and use_t1
+        label.new(bar_index, low,
+             text="T1\nBear Relief", style=label.style_label_up,
+             color=color.new(color.blue, 10), textcolor=color.white, size=size.small)
+    if t2_entry and use_t2
+        label.new(bar_index, low,
+             text="T2\nWashout", style=label.style_label_up,
+             color=color.new(color.teal, 10), textcolor=color.white, size=size.small)
+    if t3_entry and use_t3
+        label.new(bar_index, low,
+             text="T3\nCapitulation", style=label.style_label_up,
+             color=color.new(color.purple, 10), textcolor=color.white, size=size.small)
+    if t4_entry and use_t4
+        label.new(bar_index, high,
+             text="T4\nExhaustion", style=label.style_label_down,
+             color=color.new(color.red, 10), textcolor=color.white, size=size.small)
+
+// 4H DI spread in separate pane
+plot(di_spread_4h, title="4H DI Spread", color=color.orange,
+     linewidth=2, display=display.pane)
+hline(t_bull, "Bull",  color=color.green, linestyle=hline.style_dashed)
+hline(t_bear, "Bear",  color=color.red,   linestyle=hline.style_dashed)
+hline(0,      "Zero",  color=color.gray,  linestyle=hline.style_solid)
+
+
+// ───────────────────────────────────────────────────────────────────────
+// ALERTS
+// ───────────────────────────────────────────────────────────────────────
+
+alertcondition(t1_entry and use_t1,
+     title   = "T1 — Bear Relief Long",
+     message = "T1 LONG | 4H bear | 15m both OS + slope decel | Trail ATR×3, TP 2:1")
+
+alertcondition(t2_entry and use_t2,
+     title   = "T2 — Ranging Washout Long",
+     message = "T2 LONG | 4H range | 15m+60m both OS | Trail ATR×3, TP 3:1")
+
+alertcondition(t3_entry and use_t3,
+     title   = "T3 — Bear Capitulation Long",
+     message = "T3 LONG | 4H bear | 15m+60m both OS | Trail ATR×2, TP 3:1")
+
+alertcondition(t4_entry and use_t4,
+     title   = "T4 — Ranging Exhaustion Short",
+     message = "T4 SHORT | 4H range | 4H div + 15m both OB | Trail ATR×2.5, TP 1.5:1")

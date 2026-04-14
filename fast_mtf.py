@@ -681,29 +681,53 @@ def compute_all(df_raw: pd.DataFrame, timeframes: list[int] = None) -> pd.DataFr
         result[f"di_plus_{tf}"] = ind["di_plus"]
         result[f"di_minus_{tf}"] = ind["di_minus"]
 
-        d = direction(ind["fast"])
-        result[f"dir_fast_{tf}"] = d
-        result[f"turn_fast_{tf}"] = turning_points(d)
+        d_fast = direction(ind["fast"])
+        result[f"dir_fast_{tf}"] = d_fast
+        result[f"turn_fast_{tf}"] = turning_points(d_fast)
 
-    # ── Composite scores
-    fast_cols = [f"fast_{tf}" for tf in all_tfs]
-    slow_cols = [f"slow_{tf}" for tf in all_tfs]
-    high_cols = [f"high_{tf}" for tf in all_tfs]
-    fib_cols = [f"fib_{tf}" for tf in all_tfs]
-    dir_cols = [f"dir_fast_{tf}" for tf in all_tfs]
-    ema_cols = [f"ema_{tf}" for tf in all_tfs]
+        d_slow = direction(ind["slow"])
+        result[f"dir_slow_{tf}"] = d_slow
+        result[f"turn_slow_{tf}"] = turning_points(d_slow)
+
+    # ── Composite scores — Fast
+    fast_cols     = [f"fast_{tf}" for tf in all_tfs]
+    slow_cols     = [f"slow_{tf}" for tf in all_tfs]
+    high_cols     = [f"high_{tf}" for tf in all_tfs]
+    fib_cols      = [f"fib_{tf}" for tf in all_tfs]
+    dir_fast_cols = [f"dir_fast_{tf}" for tf in all_tfs]
+    dir_slow_cols = [f"dir_slow_{tf}" for tf in all_tfs]
+    ema_cols      = [f"ema_{tf}" for tf in all_tfs]
 
     fast_matrix = result[fast_cols]
+    slow_matrix = result[slow_cols]
+
     result["osCount"] = (fast_matrix < 35).sum(axis=1).astype(int)
     result["obCount"] = (fast_matrix > 65).sum(axis=1).astype(int)
 
-    result["risingCount"] = (result[dir_cols] == 1).sum(axis=1).astype(int)
+    result["risingCount"]  = (result[dir_fast_cols] == 1).sum(axis=1).astype(int)
     result["emaLongCount"] = (result[ema_cols] == 1).sum(axis=1).astype(int)
 
     result["avgFast"] = fast_matrix.mean(axis=1)
-    result["avgSlow"] = result[slow_cols].mean(axis=1)
+    result["avgSlow"] = slow_matrix.mean(axis=1)
     result["avgHigh"] = result[high_cols].mean(axis=1)
-    result["avgFib"] = result[fib_cols].mean(axis=1)
+    result["avgFib"]  = result[fib_cols].mean(axis=1)
+
+    # ── Composite scores — Slow
+    # slowOsCount    : TFs where slow < 35  (deeply oversold on slow — trend exhausted)
+    # slowObCount    : TFs where slow > 65  (deeply overbought on slow)
+    # slowBullCount  : TFs where slow > 50  (slow above midline = bullish structure)
+    # slowRisingCount: TFs where slow is rising (momentum building)
+    # slowAboveFast  : TFs where slow > fast (fast hasn't crossed above slow yet — exit threat)
+    result["slowOsCount"]     = (slow_matrix < 35).sum(axis=1).astype(int)
+    result["slowObCount"]     = (slow_matrix > 65).sum(axis=1).astype(int)
+    result["slowBullCount"]   = (slow_matrix > 50).sum(axis=1).astype(int)
+    result["slowRisingCount"] = (result[dir_slow_cols] == 1).sum(axis=1).astype(int)
+
+    # slowAboveFast: how many TFs have slow > fast (potential exit condition forming)
+    slow_above_fast = pd.DataFrame(
+        {tf: result[f"slow_{tf}"] > result[f"fast_{tf}"] for tf in all_tfs}
+    )
+    result["slowAboveFastCount"] = slow_above_fast.sum(axis=1).astype(int)
 
     return result
 
