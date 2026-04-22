@@ -4,3 +4,7 @@ numpy
 python-dateutil
 matplotlib
 scipy
+plotly
+fastapi
+uvicorn
+anthropic
