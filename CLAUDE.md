@@ -2,9 +2,15 @@
 
 ## What's Here
 
-One file: `tardis/fast_mtf.py` — the Jewel Clone V3 oscillator suite.
+Two things:
+- `tardis/fast_mtf.py` — Jewel Clone V3 oscillator suite
+- `ingestion/download_minute_close.py` — fetches 1m BTC OHLCV from Binance
 
-Takes 1-minute BTC OHLCV data and computes multi-timeframe oscillator columns.
+### Get the data first
+```bash
+python ingestion/download_minute_close.py
+```
+Downloads 1-minute BTC/USDT closes from Binance (no API key needed) and saves to `output/BTCUSDT_trades_all.csv`.
 
 ---
 
