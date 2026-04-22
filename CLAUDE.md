@@ -20,7 +20,7 @@
 | `pipeline.py` | Signal processing pipeline shell |
 | `config.py` | All constants — data paths, fees, leverage, timeframe lists |
 | `visualiser/` | FastAPI + HTML dashboard for visualising backtest results |
-| `agent.py` | Claude AI data-analysis assistant with code execution |
+| `charts/` | Output directory for HTML/PNG visualisations |
 
 ---
 
@@ -171,21 +171,32 @@ cd visualiser && bash start.sh
 
 ---
 
-## AI Agent (`agent.py`)
+## Claude Code (AI Assistant)
 
-A Claude-powered terminal assistant that understands this repo:
+This repo is set up for use with [Claude Code](https://claude.ai/code) — Anthropic's CLI.
 
+Install:
 ```bash
-python agent.py
+npm install -g @anthropic-ai/claude-code
 ```
 
-The agent can:
-- Write Python analysis code and run it against the live dataset
-- Generate HTML charts and save them to `charts/`
-- Explain indicator states, patterns, and trade observations
-- Propose and test entry/exit hypotheses
+Start a session in the repo root:
+```bash
+cd TardisData-Dan
+claude
+```
 
-Requires `ANTHROPIC_API_KEY` in `.env` (copy `.env.example`).
+Claude Code reads `CLAUDE.md` automatically, so it already knows the data layout,
+indicator API, and simulation tools. You can ask it to:
+
+- Load the dataset and compute indicators for specific timeframes
+- Write analysis scripts and run them
+- Generate HTML charts and save to `charts/`
+- Explain oscillator behaviour on specific date ranges
+- Design and backtest entry/exit hypotheses
+- Interpret results from `PerformanceMetrics`
+
+No API key setup needed — Claude Code handles authentication via your Anthropic account.
 
 ---
 
